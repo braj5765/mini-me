@@ -16,11 +16,10 @@ from app.events.schema import Capture, Channel, ContactType, EventName, Origin, 
 from app.events.writer import make_key
 from app.llm import base as llm_base
 from app.llm.base import GeminiClient
-from app.privacy.masking import mask_text, mask_with_values
+from app.privacy.masking import Masker, MaskState, mask_text
 from app.results.stats import stats_text
 from app.selfmodel.store import SelfModelStore
 from app.share import limits, service, tokens
-from app.share.restore import restore_values
 from app.share.router import get_share_deps
 from app.telegram import format as fmt
 from app.telegram.bot import BotDeps, handle_update, sweep_expired
@@ -96,7 +95,8 @@ def record(engine):
 def everything_stored(engine) -> str:
     """Every row of every table that holds message data, as one string (to prove what is NOT in it)."""
     return json.dumps({t: rows(engine, tbl) for t, tbl in
-                       (("records", db.message_records), ("events", db.events), ("threads", db.telegram_threads))},
+                       (("records", db.message_records), ("events", db.events), ("threads", db.telegram_threads),
+                        ("mappings", db.pseudonym_mappings))},
                       default=str)
 
 
@@ -215,34 +215,44 @@ def test_masked_before_storage_and_before_the_model(api):
     assert post(api, text).status_code == 200
     seen = api.drafter.requests[0]
     assert PHONE not in seen.masked_text and EMAIL not in seen.masked_text
-    assert "[PHONE]" in seen.masked_text and "[EMAIL]" in seen.masked_text
+    assert "[phone 1]" in seen.masked_text and "[email 1]" in seen.masked_text
     stored = everything_stored(api.engine)
     assert PHONE not in stored and EMAIL not in stored
     assert events(api.engine, "message_received")[0]["payload"]["masked_count"] == 2
 
 
 def test_real_values_come_back_in_the_response_only(api):
-    api.drafter.text = "Sure, ring [PHONE] and I will confirm"
+    api.drafter.text = "Sure, ring [phone 1] and I will confirm"
     r = post(api, f"Call me on {PHONE}")
-    assert r.status_code == 200 and PHONE in r.text and "[PHONE]" not in r.text
-    assert record(api.engine)["draft_text"] == "Sure, ring [PHONE] and I will confirm"   # stored draft stays masked
+    assert r.status_code == 200 and PHONE in r.text and "[phone 1]" not in r.text
+    assert record(api.engine)["draft_text"] == "Sure, ring [phone 1] and I will confirm"   # stored draft stays masked
     assert PHONE not in everything_stored(api.engine)
     j = post(api, f"Call me on {PHONE}", fmt_="json").json()
     assert PHONE in j["draft"] and PHONE not in j["masked_text"] and j["unrestored_tokens"] == []
 
 
-def test_a_token_standing_for_two_different_values_is_not_restored(api):
-    api.drafter.text = "Ring [PHONE]"
+def test_different_values_get_different_tokens_and_each_is_restored_correctly(api):
+    api.drafter.text = "Ring [phone 2]"
     j = post(api, "Numbers: 9876543210 and 9123456780", fmt_="json").json()
-    assert j["draft"] == "Ring [PHONE]" and j["unrestored_tokens"] == ["[PHONE]"]
+    assert j["masked_text"] == "Numbers: [phone 1] and [phone 2]"
+    assert j["draft"] == "Ring 9123456780" and j["unrestored_tokens"] == []        # the second number, not the first
+
+
+def test_a_token_the_mapping_does_not_know_is_left_alone_and_reported(api):
+    api.drafter.text = "Ring [phone 7]"
+    j = post(api, "Call 9876543210", fmt_="json").json()
+    assert j["draft"] == "Ring [phone 7]" and j["unrestored_tokens"] == ["[phone 7]"]
 
 
 def test_restore_unit():
-    masked, found = mask_with_values(f"a {PHONE} b {EMAIL} c {PHONE}")
-    assert masked == mask_text(f"a {PHONE} b {EMAIL} c {PHONE}") and len(found) == 3
-    assert restore_values("[EMAIL] / [PHONE]", found) == (f"{EMAIL} / {PHONE}", [])
-    assert restore_values("nothing here", found) == ("nothing here", [])
-    assert mask_with_values("") == ("", [])
+    m = Masker()
+    r = m.mask(f"a {PHONE} b {EMAIL} c {PHONE}")
+    assert r.text == mask_text(f"a {PHONE} b {EMAIL} c {PHONE}") == "a [phone 1] b [email 1] c [phone 1]"
+    assert r.total == 3 and r.counts == {"email": 1, "phone": 2}
+    assert m.state.reveal("[email 1] / [phone 1]") == (f"{EMAIL} / {PHONE}", [])
+    assert m.state.reveal("nothing here") == ("nothing here", [])
+    assert Masker().mask("").text == ""
+    assert MaskState().reveal("[phone 3]") == ("[phone 3]", ["[phone 3]"])
 
 
 def test_json_response_has_what_dev7_needs(api):
@@ -268,7 +278,7 @@ def test_json_and_form_bodies_and_url_and_title(api):
                         json={"text": "Meet at the hall?", "url": "https://example.org/x", "title": "ignored"})
     assert r.status_code == 200
     seen = api.drafter.requests[-1].masked_text
-    assert seen == "Meet at the hall?\nhttps://example.org/x"
+    assert seen == "Meet at the hall?\n[link 1: example.org]"        # a link keeps only its domain (5.16)
     r = api.client.post("/api/draft?format=json", headers=api.auth, data={"text": "From a form", "channel": "shortcut"})
     assert r.status_code == 200 and api.drafter.requests[-1].masked_text == "From a form"
     r = api.client.post("/api/draft?format=json", headers=api.auth, json={"title": "Only a title"})
@@ -389,7 +399,7 @@ def test_own_data_mode_declares_the_text_own_and_the_guard_is_unchanged(api, mon
 
     api.drafter = LLMDrafter(Llm(), SelfModelStore(api.engine), settings=get_settings())
     assert post(api, f"call {PHONE}").status_code == 200
-    assert seen["third_party"] is False and PHONE not in seen["prompt"] and "[PHONE]" in seen["prompt"]
+    assert seen["third_party"] is False and PHONE not in seen["prompt"] and "[phone 1]" in seen["prompt"]
     assert all(not p.no_training_verified for p in llm_base.PROVIDERS.values())
 
 

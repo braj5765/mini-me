@@ -147,7 +147,7 @@ def test_ingest_masks_pseudonymises_drafts_and_logs(env):
     assert rec["channel"] == "telegram" and rec["domain"] == "group_queries"
     assert rec["contact_type"] == "new_individual"
     assert rec["contact_pseudonym"].startswith("contact-")
-    assert "[PHONE]" in rec["incoming_text"] and "[EMAIL]" in rec["incoming_text"]
+    assert "[phone 1]" in rec["incoming_text"] and "[email 1]" in rec["incoming_text"]
     assert rec["incoming_text_expires_at"] is not None
     assert rec["outcome"] == "waiting" and rec["scorable"] is False
     assert rec["shown_state"] == "shown" and rec["autonomy_decision"] == "draft_notify"
@@ -190,7 +190,7 @@ def test_drafter_only_ever_sees_masked_text_and_no_llm_is_called(env, monkeypatc
     _forward_and_get_draft(env)
     req = env.spy.requests[0]
     assert RAW_PHONE not in req.masked_text and RAW_EMAIL not in req.masked_text
-    assert "[PHONE]" in req.masked_text
+    assert "[phone 1]" in req.masked_text
     assert req.contact_pseudonym.startswith("contact-")
 
 
@@ -279,7 +279,7 @@ def test_reply_with_edited_text_is_captured_masked(env):
 
     rec = _record(env, mid)
     assert rec["outcome"] == "edited_sent" and rec["scorable"] is True
-    assert "Friday 5pm" in rec["sent_text"] and RAW_PHONE not in rec["sent_text"] and "[PHONE]" in rec["sent_text"]
+    assert "Friday 5pm" in rec["sent_text"] and RAW_PHONE not in rec["sent_text"] and "[phone 1]" in rec["sent_text"]
     sent = _events(env, "draft_sent")[0]["payload"]
     assert sent["edited"] is True and sent["capture"] == "reply_text"
     assert _events(env, "draft_acted")[0]["payload"]["action"] == "edited_sent"
@@ -551,14 +551,14 @@ def test_source_reference_is_masked_and_never_cut_through_a_token(env):
     d = _forward_and_get_draft(env, long_text)
     assert RAW_PHONE not in d["text"]
     for partial in ("[PHO", "[PHONE", "[EMA"):
-        assert partial not in d["text"].replace("[PHONE]", "").replace("[EMAIL]", "")
+        assert partial not in d["text"].replace("[phone 1]", "").replace("[email 1]", "")
 
 
 def test_snippet_helper():
     from app.drafting.base import snippet
     assert snippet("short  text\nhere", 40) == "short text here"
     assert snippet("x" * 100, 10) == "x" * 10 + "..."
-    cut = snippet("abcdefghi [PHONE] and more words", 14)  # limit lands inside the token
+    cut = snippet("abcdefghi [phone 1] and more words", 14)  # limit lands inside the token
     assert cut == "abcdefghi..." and "[" not in cut
 
 

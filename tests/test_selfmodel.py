@@ -218,7 +218,7 @@ def test_cli_add_edit_archive(engine, monkeypatch):
     item = store.list_items("decision")[0]
     assert item["source"] == "manual"
     assert cli.main(["--edit", item["item_id"], "Ask which date first. Call me on 9876543210"]) == 0
-    assert "[PHONE]" in store.get(item["item_id"])["text"]  # masked like every other item
+    assert "[phone 1]" in store.get(item["item_id"])["text"]  # masked like every other item
     assert cli.main(["--archive", item["item_id"]]) == 0
     assert store.list_items("decision") == []
     assert cli.main(["--archive", "sm_nope"]) == 1

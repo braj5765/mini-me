@@ -5,7 +5,7 @@ with a command-line wrapper (`python -m scripts.data_controls`). Sender-tag labe
 (decrypted: it is the user's own export) and removed by delete.
 
 Export: every table that holds the user's data, as one JSON-able dict: message records, events, self-model items,
-sender tags (with readable labels), item-tag links, Telegram thread ids and timers, and API-token METADATA (name, prefix,
+sender tags (with readable labels), item-tag links, Telegram thread ids and timers, pseudonym-mapping METADATA (ids and dates; the other people's real values are never exported), and API-token METADATA (name, prefix,
 dates; never a token or a hash). Logs a `data_exported` event with counts only.
 
 Delete (decision from Braj, 17 Nov): two separate commands, because the self-model is the hardest part to rebuild.
@@ -25,7 +25,6 @@ from app.config import Settings, get_settings
 from app.events import EventName, EventWriter
 from app.events.writer import make_key
 from app.privacy.crypto import UNREADABLE, decrypt_text, rewrap
-from app.share import cache
 
 CONFIRM_PHRASE = "delete everything"
 CONFIRM_ACTIVITY = "delete my activity"
@@ -39,6 +38,7 @@ _DATA_TABLES = {
     "sender_tags": db.sender_tags,
     "item_tags": db.item_tags,
     "telegram_threads": db.telegram_threads,
+    "pseudonym_mappings": db.pseudonym_mappings,     # other people's real values (encrypted): deleted, never exported
 }
 
 
@@ -67,6 +67,9 @@ def export_my_data(engine: Engine, settings: Settings | None = None, *, log_even
                 r["label"] = decrypt_text(enc, s) or UNREADABLE
                 tags.append(r)
             data[name] = tags
+        elif name == "pseudonym_mappings":      # metadata only: the real values behind the tokens are not exported
+            data[name] = [{"message_id": r["message_id"], "created_at": r["created_at"], "expires_at": r["expires_at"]}
+                          for r in _rows(engine, table)]
         else:
             data[name] = _rows(engine, table)
     data["api_tokens"] = [{k: v for k, v in r.items() if k != "token_hash"} for r in _rows(engine, db.api_tokens)]
@@ -87,7 +90,6 @@ def _wipe(engine: Engine, names: list[str], scope: str) -> dict[str, int]:
     with engine.begin() as conn:                      # all or nothing
         for n in names:
             conn.execute(delete(_DATA_TABLES[n]))
-    cache.clear()                                     # in-memory restored values (this process only)
     EventWriter(engine).log_safe(EventName.data_deleted,
                                  idempotency_key=make_key("data_deleted", scope, datetime.now(timezone.utc).isoformat()),
                                  payload={"scope": scope, "deleted": deleted})

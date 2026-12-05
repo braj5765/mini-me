@@ -51,7 +51,7 @@ def list_tags(engine: Engine, user_id: str = "braj", limit: int = 8, settings: S
 
 
 def _clean_label(label: str) -> str:
-    label = " ".join(mask_text((label or "").strip()).split())
+    label = " ".join(mask_text((label or "").strip(), names=False).split())   # the label IS a name: only details are masked
     if not label:
         raise ShareError(422, "Type a short label for who it is from.")
     return label[:MAX_LABEL]

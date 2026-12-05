@@ -28,7 +28,8 @@ from app.config import Settings
 from app.drafting.base import DraftError, DraftRequest, DraftResult, Drafter
 from app.events import EventName, EventWriter
 from app.events.writer import make_key
-from app.privacy.masking import EMAIL_TOKEN, PHONE_TOKEN, mask_text, pseudonymise
+from app.privacy import mapping
+from app.privacy.masking import pseudonymise
 from app.telegram import format as fmt
 from app.telegram.client import TelegramAPI
 from app.telegram.store import ThreadStore, aware, is_shared
@@ -116,10 +117,6 @@ def _origin(m: dict) -> tuple[str | None, str]:
     if m.get("forward_sender_name"):
         return f"name-{m['forward_sender_name']}@tg.invalid", "individual"
     return None, "pasted"
-
-
-def _masked_count(masked: str) -> int:
-    return masked.count(PHONE_TOKEN) + masked.count(EMAIL_TOKEN)
 
 
 def _ms_since(deps: BotDeps, shown_at: datetime | None) -> int | None:
@@ -307,7 +304,11 @@ def _ingest_incoming(m: dict, text: str, chat_id: int, deps: BotDeps) -> None:
     if deps.writer.get_message(mid):
         return  # Telegram redelivered this update; already handled
 
-    masked = mask_text(text)  # local, before storage and before any model call
+    # Local, before storage and before any model call. The real values go to the encrypted per-message mapping.
+    masker = mapping.masker_for(deps.engine, mid, deps.settings)
+    res = masker.mask(text)
+    masked = res.text
+    mapping.save_state(deps.engine, mid, masker.state, deps.settings)
     ident, kind = _origin(m)
     if ident is None:  # pasted: no sender known. Unique pseudonym per message, so "known" is never faked.
         ident = f"pasted-{mid}@tg.invalid"
@@ -325,7 +326,7 @@ def _ingest_incoming(m: dict, text: str, chat_id: int, deps: BotDeps) -> None:
     deps.writer.log(
         EventName.message_received, message_id=mid,
         payload={"sender_type": "known" if known else "new", "origin": "pasted" if kind == "pasted" else "forwarded",
-                 "masked_count": _masked_count(masked)},
+                 "masked_count": res.total, "masked_by_kind": res.counts},
         **common,
     )
 
@@ -343,7 +344,8 @@ def _ingest_incoming(m: dict, text: str, chat_id: int, deps: BotDeps) -> None:
 
     blind = deps.rng() < deps.settings.telegram_blind_ratio
     shown_state = "blind" if blind else "shown"
-    draft_text = mask_text(result.text)
+    draft_text = masker.mask(result.text).text     # same thread: a value the model repeats keeps its token
+    mapping.save_state(deps.engine, mid, masker.state, deps.settings)
 
     deps.writer.upsert_message(
         mid, draft_text=draft_text, confidence=result.confidence, rationale=result.rationale,
@@ -412,7 +414,7 @@ def _capture_final_text(thread: dict, final_text: str, chat_id: int, deps: BotDe
         return
     rec = deps.writer.get_message(mid) or {}
     draft_text = rec.get("draft_text") or ""
-    sent = mask_text(final_text.strip())  # the user's own words, masked before storage
+    sent = mapping.mask_and_save(deps.engine, mid, final_text.strip(), deps.settings).text   # the user's own words, same thread
     matched = _norm(sent) == _norm(draft_text)
     outcome = "sent_as_is" if matched else "edited_sent"
     tta = _ms_since(deps, thread.get("shown_at"))

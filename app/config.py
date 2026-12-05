@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # an unverified provider may be used. Off by default. Does NOT touch the guard in app/llm/base.py.
     # Remove before real third-party messages (D3b / M2).
     own_data_only_mode: bool = False
+    own_names: str = "Braj"        # never masked as 'another person' (comma separated)
+    keep_terms: str = ""           # extra capitalised words that are places / orgs / events, never names (comma separated)
 
     # Edit classifier (D9a). Blank provider / model = use LLM_PROVIDER / LLM_MODEL (same model as the drafter).
     classifier_provider: str = ""
@@ -76,7 +78,6 @@ class Settings(BaseSettings):
     # stored, and every draft says "Test mode". Removed at M2 (set TEST_MODE=false only then).
     test_mode: bool = True
     web_blind_ratio: float = 0.1            # ~1 in 10 on web share (5.21 pt 4) [adjustable after testing]
-    restore_cache_minutes: float = 30.0     # in-memory only: how long a draft screen can be re-opened with real values
     checkin_time: str = "20:00"             # daily check-in (5.12 pt 2), local time; the Telegram nudge goes out then
     checkin_timezone: str = "Asia/Kolkata"
     nudge_window_hours: float = 3.0         # the nudge is sent only within this long after the check-in time

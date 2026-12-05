@@ -22,8 +22,7 @@ from app.config import Settings
 from app.events import EventName, EventWriter
 from app.events.queries import events_for_message
 from app.events.writer import make_key
-from app.privacy.masking import mask_text
-from app.share import cache
+from app.privacy import mapping
 from app.share.service import DEVICE_TYPE, MODE, SHARE_CHANNELS, ShareError, _norm
 from app.telegram.store import ThreadStore, aware
 
@@ -36,6 +35,12 @@ def _common(rec: dict) -> dict:
     if rec.get("contact_type"):
         out["contact_type"] = rec["contact_type"]
     return out
+
+
+def _own_mask(engine, message_id: str, text: str) -> str:
+    """The user's own words, masked in the SAME thread as the draft, so the same value keeps the same token
+    (`[phone 1]` -> `[phone 2]` then shows as a changed fact, 5.17 pt 3)."""
+    return mapping.mask_and_save(engine, message_id, (text or "").strip()).text
 
 
 def _tta(thread: dict, now: datetime) -> int | None:
@@ -89,8 +94,7 @@ def confirm(engine: Engine, writer: EventWriter, settings: Settings, message_id:
 
     common, tta = _common(rec), _tta(thread, now())
     shown_state = "blind" if state == "blind_held" else "shown"
-    cache.drop(message_id)
-
+    
     if action == "not_replying":
         # 5.17 pt 4: chose not to answer. Not a discard; never scored; counted separately.
         writer.upsert_message(message_id, outcome="not_replying", time_to_action_ms=tta)
@@ -101,7 +105,7 @@ def confirm(engine: Engine, writer: EventWriter, settings: Settings, message_id:
     if action == "replied_own":
         # 5.24 pt 3: the user replied their own way. A discard in every score; the reply (if given) is the user's own
         # words, masked, and goes to the classifier so it can still learn from the gap between draft and reply.
-        own = mask_text(text.strip()) if (text or "").strip() else None
+        own = _own_mask(engine, message_id, text) if (text or "").strip() else None
         capture = "paste" if own else "button"
         fields = {"outcome": "discarded", "time_to_action_ms": tta}
         if own:
@@ -121,7 +125,7 @@ def confirm(engine: Engine, writer: EventWriter, settings: Settings, message_id:
     if action == "sent_as_is":
         sent, matched, capture = draft, True, "button"
     else:
-        sent = mask_text(text.strip())                       # the user's own words, masked before storage
+        sent = _own_mask(engine, message_id, text)                       # the user's own words, masked before storage
         matched, capture = _norm(sent) == _norm(draft), "paste"   # identical to the draft = sent as is (C-8)
     outcome = "sent_as_is" if matched else "edited_sent"
     writer.upsert_message(message_id, sent_text=sent, outcome=outcome, time_to_action_ms=tta)
@@ -148,7 +152,7 @@ def capture_held_reply(engine: Engine, writer: EventWriter, settings: Settings, 
         raise ShareError(409, "That one is not waiting for your reply.")
     _claim(engine, message_id)
     common, tta = _common(rec), _tta(thread, now())
-    sent = mask_text(text.strip())
+    sent = _own_mask(engine, message_id, text)
     matched = _norm(sent) == _norm(rec.get("draft_text"))
     outcome = "sent_as_is" if matched else "edited_sent"
     writer.upsert_message(message_id, sent_text=sent, outcome=outcome, time_to_action_ms=tta)
@@ -162,16 +166,20 @@ def capture_held_reply(engine: Engine, writer: EventWriter, settings: Settings, 
 
 
 def reveal_held(engine: Engine, writer: EventWriter, message_id: str) -> dict:
-    """The user tapped "Show my draft": only now does the held draft leave the server (masked: its real values
-    were never kept). Only after a reply was captured."""
+    """The user tapped "Show my draft": only now does the held draft leave the server, with the real values put back
+    from the encrypted mapping (5.21 pt 2; tokens stay as tokens once the mapping is deleted). Only after a reply
+    was captured."""
     rec, _thread = _open_item(engine, writer, message_id)
     if rec.get("shown_state") != "blind" or rec.get("outcome") not in ("sent_as_is", "edited_sent"):
         raise ShareError(409, "Your reply has not been saved yet, so the draft stays held.")
     matched = rec["outcome"] == "sent_as_is"
     writer.log(EventName.draft_released_after_reply, message_id=message_id,
                payload={"matched": matched}, **_common(rec))
-    return {"ok": True, "draft": rec.get("draft_text"), "confidence_label": _label(rec.get("confidence")),
-            "why": rec.get("rationale"), "your_reply": rec.get("sent_text"), "matched": matched}
+    draft, unrestored = mapping.reveal(engine, message_id, rec.get("draft_text") or "")
+    reply, _ = mapping.reveal(engine, message_id, rec.get("sent_text") or "")
+    return {"ok": True, "draft": draft or rec.get("draft_text"), "unrestored_tokens": unrestored,
+            "confidence_label": _label(rec.get("confidence")), "why": rec.get("rationale"),
+            "your_reply": reply or rec.get("sent_text"), "matched": matched}
 
 
 def _label(c: float | None) -> str | None:
@@ -193,7 +201,7 @@ def reply_ask_first(engine: Engine, writer: EventWriter, settings: Settings, mes
         raise ShareError(409, "That one is not an ask-first item waiting for your reply.")
     _claim(engine, message_id)
     tta = _tta(thread, now())
-    sent = mask_text(text.strip())
+    sent = _own_mask(engine, message_id, text)
     writer.upsert_message(message_id, sent_text=sent, outcome="user_authored", time_to_action_ms=tta)
     writer.log(EventName.draft_acted, message_id=message_id, idempotency_key=make_key("draft_acted", message_id),
                payload={"action": "user_authored", "capture": capture, "time_to_action_ms": tta,

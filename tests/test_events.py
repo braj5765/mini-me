@@ -73,7 +73,7 @@ def test_incoming_text_in_payload_is_masked(writer, engine):
                payload={"incoming_text": "call 9876543210 or mail a@b.com"})
     with engine.connect() as c:
         p = c.execute(select(db.events.c.payload)).scalar_one()
-    assert p["incoming_text"] == "call [PHONE] or mail [EMAIL]"
+    assert p["incoming_text"] == "call [phone 1] or mail [email 1]"
 
 
 def test_log_safe_never_raises(writer):
@@ -120,7 +120,7 @@ def test_signal_values_and_reversed_is_not_an_edit_class(writer):
 def test_incoming_text_masked_and_expiry_set(writer):
     writer.upsert_message("m4", incoming_text="reach me 9876543210")
     r = writer.get_message("m4")
-    assert r["incoming_text"] == "reach me [PHONE]" and r["incoming_text_expires_at"]
+    assert r["incoming_text"] == "reach me [phone 1]" and r["incoming_text_expires_at"]
 
 
 def test_upsert_rejects_unknown_field(writer):

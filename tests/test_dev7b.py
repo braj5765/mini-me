@@ -127,7 +127,7 @@ def test_label_is_still_masked_before_it_is_encrypted(web):
     mid = draft(web, "Third question?").json()["message_id"]
     tag(web, mid, label="Call 9876543210", kind="individual")
     label = tags.list_tags(web.engine)[0]["label"]
-    assert PHONE not in label and "[PHONE]" in label
+    assert PHONE not in label and "[phone 1]" in label
 
 
 # ======================================================================================= migration (plaintext -> encrypted)
@@ -453,7 +453,7 @@ def test_replied_my_own_way_with_a_reply_saves_it_masked_and_hands_it_to_the_cla
     assert r["outcome"] == "discarded" and r["reply_saved"] is True
     rec = web.writer.get_message(mid)
     assert rec["outcome"] == "discarded" and rec["scorable"] is True              # still a discard in the scores
-    assert rec["sent_text"] == "Haan Friday 5 baje, call [PHONE]" and PHONE not in everything_stored(web.engine)
+    assert rec["sent_text"] == "Haan Friday 5 baje, call [phone 1]" and PHONE not in everything_stored(web.engine)
     acted = [e for e in events(web.engine, "draft_acted") if e["message_id"] == mid][0]["payload"]
     assert acted["capture"] == "paste" and acted["reply_shared"] is True and acted["action"] == "discarded"
     assert web.hook.calls == [(mid, "paste")]

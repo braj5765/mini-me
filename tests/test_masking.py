@@ -5,13 +5,13 @@ from app.privacy.masking import mask_text, pseudonymise
 
 
 @pytest.mark.parametrize("raw,expected", [
-    ("call me on +91 98765 43210 please", "call me on [PHONE] please"),
-    ("my number is 9876543210", "my number is [PHONE]"),
-    ("whatsapp 098765-43210 now", "whatsapp [PHONE] now"),
-    ("(022) 2345 6789 is the office", "[PHONE] is the office"),
-    ("+1 (415) 555-2671", "[PHONE]"),
-    ("mail me at priya.s+club@iimranchi.ac.in thanks", "mail me at [EMAIL] thanks"),
-    ("A@b.co and c_d@e-f.org", "[EMAIL] and [EMAIL]"),
+    ("call me on +91 98765 43210 please", "call me on [phone 1] please"),
+    ("my number is 9876543210", "my number is [phone 1]"),
+    ("whatsapp 098765-43210 now", "whatsapp [phone 1] now"),
+    ("(022) 2345 6789 is the office", "[phone 1] is the office"),
+    ("+1 (415) 555-2671", "[phone 1]"),
+    ("mail me at priya.s+club@iimranchi.ac.in thanks", "mail me at [email 1] thanks"),
+    ("A@b.co and c_d@e-f.org", "[email 1] and [email 2]"),
 ])
 def test_masks_phones_and_emails(raw, expected):
     assert mask_text(raw) == expected

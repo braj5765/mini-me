@@ -22,7 +22,8 @@ from app.config import Settings, get_settings
 from app.drafting.factory import build_drafter
 from app.events import EventName, EventWriter
 from app.events.writer import make_key
-from app.share import cache, capture, pending, service, tags
+from app.privacy import mapping
+from app.share import capture, pending, service, tags
 from app.share.service import ShareError
 from app.telegram import format as fmt
 
@@ -175,14 +176,13 @@ async def create_draft(request: Request, _u: str = Depends(web_user)) -> Respons
             retry_of=(str(body["retry_of"])[:40] if body.get("retry_of") else None))
     except ShareError as e:
         _fail(e)
-    if out.action == "draft" and out.shown_state != "blind":
-        cache.put(out.message_id, out.draft or "", out.unrestored, settings.restore_cache_minutes)
     return JSONResponse(_view(out, settings), status_code=502 if out.action == "failed" else 200)
 
 
 @router.get("/app/api/items/{message_id}")
 def get_item(message_id: str, request: Request, _u: str = Depends(web_user)) -> dict:
-    """Re-open a draft screen. Real values come only from the short in-memory cache; otherwise the masked draft."""
+    """Re-open a draft screen. Real values come from the encrypted mapping (until its 7-day deletion); after that the
+    draft shows its tokens."""
     engine, writer, settings, *_ = _deps(request)
     rec = writer.get_message(message_id)
     if not rec or rec.get("channel") not in service.SHARE_CHANNELS:
@@ -196,8 +196,8 @@ def get_item(message_id: str, request: Request, _u: str = Depends(web_user)) -> 
     elif not rec.get("draft_text"):
         v["action"] = "ask_first" if rec.get("autonomy_decision") == "ask_first" else "failed"
     else:
-        hit = cache.get(message_id)
-        v.update(action="draft", draft=hit[0] if hit else rec["draft_text"], unrestored_tokens=hit[1] if hit else [],
+        draft, unrestored = mapping.reveal(engine, message_id, rec["draft_text"], settings)
+        v.update(action="draft", draft=draft, unrestored_tokens=unrestored,
                  confidence_label=fmt.confidence_label(rec.get("confidence") or 0), why=rec.get("rationale"))
     return v
 

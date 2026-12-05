@@ -7,7 +7,9 @@ import logging
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app.config import get_settings
-from app.events.writer import flush_pending
+from app.events import EventName
+from app.events.writer import flush_pending, make_key
+from app.privacy import mapping
 from app.share.nudge import maybe_send_nudge
 from app.share.tags import purge_unused_tags
 from app.telegram.bot import BotDeps, sweep_expired
@@ -51,4 +53,15 @@ def sweep(deps: BotDeps = Depends(get_bot_deps)) -> dict:
             out["tags_deleted"] = n
     except Exception:  # noqa: BLE001
         log.exception("tag purge failed")
+    try:   # 7-day rule (5.14 pt 3): other people's text and the real values behind the tokens are deleted; D3b
+        now = deps.now()
+        purged = mapping.purge_third_party(deps.engine, now)
+        if purged["texts"] or purged["mappings"]:
+            out["third_party_purged"] = {"texts": purged["texts"], "mappings": purged["mappings"]}
+            deps.writer.log_safe(
+                EventName.data_deleted, idempotency_key=make_key("data_deleted", "third_party_text", now.isoformat()),
+                payload={"scope": "third_party_text",
+                         "deleted": {"incoming_text": purged["texts"], "pseudonym_mappings": purged["mappings"]}})
+    except Exception:  # noqa: BLE001
+        log.exception("third-party text purge failed")
     return out

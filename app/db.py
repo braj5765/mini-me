@@ -153,6 +153,19 @@ item_tags = Table(
 )
 
 
+# Pseudonym mapping (D3b, 5.16): per message, the real value behind every token (Person A -> a name, [phone 1] -> a
+# number ...). The whole table is ONE Fernet token (app/privacy/crypto.py): never plaintext, never sent to a model,
+# never in an event or log. Deleted with the third-party text (7-day rule / when the outcome is final): app/privacy/mapping.py.
+pseudonym_mappings = Table(
+    "pseudonym_mappings", metadata,
+    Column("message_id", String(64), primary_key=True),
+    Column("state_enc", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Index("ix_pseudonym_mappings_expires", "expires_at"),
+)
+
+
 @lru_cache
 def get_engine() -> Engine:
     url = get_settings().sqlalchemy_url

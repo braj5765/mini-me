@@ -124,8 +124,8 @@ def test_tokens_in_the_message_are_kept_intact(store, own_mode):
 
 
 def test_todays_tokens_are_kept_too(store, own_mode):
-    r = make(ScriptedLLM(ok("calling [PHONE] now")), store).draft(_req("call me on [PHONE]"))
-    assert "[PHONE]" in r.text
+    r = make(ScriptedLLM(ok("calling [phone 1] now")), store).draft(_req("call me on [phone 1]"))
+    assert "[phone 1]" in r.text
 
 
 def test_case_and_spacing_slips_are_repaired(store, own_mode):
@@ -153,8 +153,8 @@ def test_invented_person_pseudonym_is_rejected(store, own_mode):
 
 def test_token_helpers():
     assert extract_tokens("a [phone 1] b Person B [link: x.com]") == ["[phone 1]", "Person B", "[link: x.com]"]
-    fixed, bad = enforce_tokens("[EMAIL] and [id 3]", ["mail [email]"])
-    assert fixed == "[email] and [id 3]" and bad == ["[id 3]"]
+    fixed, bad = enforce_tokens("[Email 1] and [id 3]", ["mail [email 1]"])
+    assert fixed == "[email 1] and [id 3]" and bad == ["[id 3]"]
 
 
 # ---------------------------------------------------------------- output handling
@@ -336,7 +336,7 @@ def test_prompt_files_exist_and_use_no_gate_wording():
 def bot(engine, store, own_mode, monkeypatch):
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_ID", str(BRAJ))
     get_settings.cache_clear()
-    llm = ScriptedLLM(ok("yes, i'll be there at 5. call [PHONE]"))
+    llm = ScriptedLLM(ok("yes, i'll be there at 5. call [phone 1]"))
     fake, clock = FakeTelegram(), Clock()
     deps = BotDeps(settings=get_settings(), engine=engine, writer=EventWriter(engine), client=fake,
                    drafter=make(llm, store), rng=lambda: 0.99, now=clock)
@@ -349,7 +349,7 @@ def test_telegram_shows_a_real_draft_not_a_stub(bot):
     assert "stub" not in sent["text"].lower() and "yes, i'll be there at 5" in sent["text"]
     assert "Why: Short yes" in sent["text"]
     prompt = bot.llm.calls[0]["messages"][1].content
-    assert "9876543210" not in prompt and "[PHONE]" in prompt  # masked before the model
+    assert "9876543210" not in prompt and "[phone 1]" in prompt  # masked before the model
 
 
 def test_draft_generated_event_logs_versions_items_and_not_stub(bot):

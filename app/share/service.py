@@ -39,9 +39,9 @@ from app.drafting.base import DraftError, DraftRequest, Drafter
 from app.events import EventName, EventWriter
 from app.events.queries import events_for_message
 from app.events.writer import make_key
-from app.privacy.masking import mask_text, mask_with_values, pseudonymise
+from app.privacy import mapping
+from app.privacy.masking import mask_text, pseudonymise
 from app.share import limits
-from app.share.restore import restore_values
 from app.telegram.format import confidence_label
 from app.telegram.store import ThreadStore
 
@@ -73,6 +73,7 @@ class ShareOutcome:
     action: str                              # draft | ask_first | failed
     masked_text: str = ""                    # what the model (and the database) saw
     masked_count: int = 0
+    masked_by_kind: dict = field(default_factory=dict)   # {phone: 1, name: 2 ...}: counts only, never values
     draft: str | None = None                 # real values restored; for THIS response only, never stored
     unrestored: list[str] = field(default_factory=list)
     confidence: float | None = None
@@ -108,11 +109,18 @@ def matches_last_draft(engine: Engine, raw_text: str) -> bool:
     shown, so it cannot be on the clipboard and is left out."""
     m = db.message_records
     with engine.connect() as conn:
-        row = conn.execute(select(m.c.draft_text).where(and_(
+        row = conn.execute(select(m.c.draft_text, m.c.message_id).where(and_(
             m.c.channel.in_(SHARE_CHANNELS), m.c.draft_text.is_not(None),
             or_(m.c.shown_state.is_(None), m.c.shown_state != "blind")))
             .order_by(m.c.created_at.desc()).limit(1)).first()
-    return bool(row and _norm(row[0]) and _norm(row[0]) == _norm(mask_text(raw_text)))
+    if not (row and _norm(row[0])):
+        return False
+    # Mask with that message's own thread (so [phone 2] means the same value as in the draft); stateless if its mapping is gone.
+    try:
+        masked = mapping.masker_for(engine, row[1]).mask(raw_text).text
+    except Exception:  # noqa: BLE001
+        masked = mask_text(raw_text)
+    return _norm(row[0]) == _norm(masked)
 
 
 def _chat_id(settings: Settings) -> str:
@@ -143,15 +151,19 @@ def create_share_draft(
         return ShareOutcome(message_id="", channel=channel, domain=settings.share_default_domain,
                             action="copy_first", message=COPY_FIRST_TEXT, test_mode=settings.test_mode)
 
-    # 1. Mask locally, before storage and before any model call. `found` (real values) lives in this function only.
-    masked, found = mask_with_values(raw)
+    # 1. Mask locally, before storage and before any model call. The real values behind the tokens go into the
+    #    encrypted per-message mapping (never sent to a model, deleted under the 7-day rule).
     mid = "sh-" + uuid.uuid4().hex[:16]
+    masker = mapping.masker_for(engine, mid, settings)
+    res = masker.mask(raw)
+    masked, found = res.text, res.counts
+    mapping.save_state(engine, mid, masker.state, settings)
     pseud = pseudonymise(f"shared-{mid}@share.invalid")   # no sender on a share: unique pseudonym, never "known"
     domain = settings.share_default_domain
     common = _common(channel, domain)
     window = settings.telegram_capture_window_hours      # one capture window shared with Telegram (design §8 note 8)
     out = ShareOutcome(message_id=mid, channel=channel, domain=domain, action="draft", masked_text=masked,
-                       masked_count=len(found), window_hours=window, test_mode=settings.test_mode)
+                       masked_count=res.total, masked_by_kind=found, window_hours=window, test_mode=settings.test_mode)
     entry = entry or channel
 
     # 2. Store masked (test-mode guard, 5.23 pt 3: the incoming text is NOT stored while TEST_MODE is on);
@@ -160,7 +172,7 @@ def create_share_draft(
     writer.upsert_message(
         mid, channel=channel, domain=domain, contact_type=CONTACT_TYPE, contact_pseudonym=pseud,
         device_type=DEVICE_TYPE, mode=MODE, outcome="waiting", **kept)
-    received = {"sender_type": "unknown", "origin": origin, "masked_count": len(found), "entry": entry,
+    received = {"sender_type": "unknown", "origin": origin, "masked_count": res.total, "masked_by_kind": found, "entry": entry,
                 "text_kept": not settings.test_mode}
     if retry_of:
         received["retry_of"] = retry_of
@@ -191,7 +203,8 @@ def create_share_draft(
     blind_eligible = channel == "web_share"
     blind = blind_eligible and rng() < settings.web_blind_ratio
     shown_state = "blind" if blind else "shown"
-    draft_masked = mask_text(result.text)
+    draft_masked = masker.mask(result.text).text      # same thread: a value the model repeats keeps its token
+    mapping.save_state(engine, mid, masker.state, settings)
     writer.log(
         EventName.draft_generated, message_id=mid,
         payload={**result.meta, "items_used": [i.__dict__ for i in result.items_used], "drafter": result.drafter,
@@ -225,7 +238,7 @@ def create_share_draft(
                payload={"view_no": 1, "surface": "api_response" if channel == "shortcut" else "web_app"}, **common)
 
     # 7. Real values go back ONLY in this return value (5.21 pt 2).
-    out.draft, out.unrestored = restore_values(result.text, found)
+    out.draft, out.unrestored = mapping.reveal(engine, mid, draft_masked, settings)
     out.confidence, out.confidence_label, out.why = result.confidence, confidence_label(result.confidence), result.rationale
     return out
 

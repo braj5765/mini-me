@@ -131,7 +131,7 @@ def test_token_changes_numbered_and_person_tokens():
 
 
 def test_same_token_different_case_or_spacing_is_not_a_change():
-    assert not rules.has_token_change(rules.token_changes("mail [EMAIL]", "mail [Email]"))
+    assert not rules.has_token_change(rules.token_changes("mail [email 1]", "mail [EMAIL 1]"))
     assert not rules.has_token_change(rules.token_changes("call [phone 1]", "call [phone  1] now"))
 
 

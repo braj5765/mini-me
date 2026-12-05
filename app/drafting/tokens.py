@@ -6,7 +6,7 @@ must not invent new ones. Keeping them intact is what lets the classifier see a 
 """
 import re
 
-TOKEN_RE = re.compile(r"\[[A-Za-z][^\[\]\n]{0,40}\]|\bPerson [A-Z]\b")
+TOKEN_RE = re.compile(r"\[[A-Za-z][^\[\]\n]{0,40}\]|\bPerson [A-Z]{1,2}\b")
 
 
 def extract_tokens(text: str) -> list[str]:

@@ -12,7 +12,7 @@ from app import auth, db
 from app.config import get_settings
 from app.drafting.base import DraftError
 from app.events import EventWriter
-from app.share import cache, limits, nudge, pending, service
+from app.share import limits, nudge, pending, service
 from app.share.router import get_share_deps
 from app.share import tokens
 from app.telegram.bot import BotDeps, sweep_expired
@@ -51,7 +51,6 @@ def web(tmp_path, monkeypatch):
     monkeypatch.setenv("WEB_BLIND_RATIO", "0")          # the 1-in-10 sample is random: tests opt in explicitly
     get_settings.cache_clear()
     db.get_engine.cache_clear()
-    cache.clear()
     from app.main import app
     drafter = FakeDrafter(text=f"yes, see you at 5. Call {PHONE}")
     hook = Hook()
@@ -89,8 +88,8 @@ def mk(web, text=MSG, copied=True):
 def test_incoming_text_is_masked_used_for_the_draft_and_not_stored(web):
     r = draft(web).json()
     assert r["action"] == "draft" and r["test_mode"] is True and "made-up or own" in r["test_mode_label"]
-    assert "[PHONE]" in r["masked_text"] and PHONE not in r["masked_text"]        # shown masked on screen
-    assert web.drafter.requests[0].masked_text == "Is the club meet on Friday at 5? Call [PHONE]"
+    assert "[phone 1]" in r["masked_text"] and PHONE not in r["masked_text"]        # shown masked on screen
+    assert web.drafter.requests[0].masked_text == "Is the club meet on Friday at 5? Call [phone 1]"
     rec = record(web.engine)
     assert rec["incoming_text"] is None and rec["draft_text"] and PHONE not in rec["draft_text"]
     stored = everything_stored(web.engine)
@@ -103,7 +102,7 @@ def test_with_test_mode_off_the_masked_text_is_kept(web, monkeypatch):
     get_settings.cache_clear()
     r = draft(web).json()
     assert r["test_mode"] is False and r["test_mode_label"] is None
-    assert record(web.engine)["incoming_text"] == "Is the club meet on Friday at 5? Call [PHONE]"
+    assert record(web.engine)["incoming_text"] == "Is the club meet on Friday at 5? Call [phone 1]"
 
 
 def test_shortcut_responses_carry_the_test_mode_label_and_json_flag(web):
@@ -158,11 +157,13 @@ def test_web_draft_record_events_and_real_values_restored(web):
     gen = events(web.engine, "draft_generated")[0]["payload"]
     assert gen["blind_eligible"] is True and gen["shown_state"] == "shown"
     assert PHONE not in everything_stored(web.engine)
-    # reopening the screen: real values come back from the short in-memory cache only
+    # reopening the screen: real values come back from the encrypted mapping, until it is deleted (7-day rule)
     it = web.client.get(f"/app/api/items/{r['message_id']}").json()
     assert it["action"] == "draft" and PHONE in it["draft"]
-    cache.clear()
-    assert PHONE not in web.client.get(f"/app/api/items/{r['message_id']}").json()["draft"]
+    with web.engine.begin() as c:
+        c.execute(db.pseudonym_mappings.delete())
+    gone = web.client.get(f"/app/api/items/{r['message_id']}").json()
+    assert PHONE not in gone["draft"] and "[phone 1]" in gone["draft"]
 
 
 def test_share_entry_is_origin_shared(web):
@@ -253,7 +254,7 @@ def test_reply_first_then_reveal(web, monkeypatch):
     assert PHONE not in everything_stored(web.engine)
     assert events(web.engine, "draft_released_after_reply") == []                         # not until the user taps
     rv = web.client.post(f"/app/api/items/{mid}/reveal", json={}).json()
-    assert rv["draft"] and rv["matched"] is False and "[PHONE]" in rv["your_reply"]
+    assert rv["draft"] and rv["matched"] is False and PHONE in rv["your_reply"]          # real values back from the mapping
     assert len(events(web.engine, "draft_released_after_reply")) == 1
     assert web.client.post(f"/app/api/items/{mid}/reply", json={"text": "again"}).status_code == 409
 
@@ -305,7 +306,7 @@ def test_waiting_list_lists_copied_and_held_with_test_mode_note(web, monkeypatch
     assert p["copied"] == 1 and p["held"] == 0 and p["not_copied"] == 1
     c = [i for i in p["items"] if i["message_id"] == a][0]
     assert c["kind"] == "copied" and c["incoming"] is None and c["incoming_note"] == "message not kept in test mode"
-    assert c["confirm_within_hours"] in (23, 24) and c["draft"] and "[PHONE]" not in "x"
+    assert c["confirm_within_hours"] in (23, 24) and c["draft"] and "[phone 1]" not in "x"
     monkeypatch.setenv("WEB_BLIND_RATIO", "1")
     get_settings.cache_clear()
     draft(web, "Another question?")
@@ -336,7 +337,7 @@ def test_sent_as_is_edited_and_not_replying(web):
     assert ra["scorable"] is True and ra["sent_text"] == ra["draft_text"]
     assert [e["payload"]["capture"] for e in events(web.engine, "draft_acted") if e["message_id"] == a] == ["button"]
     r = confirm(web, b, "edited", f"yes, see you at 6. Call {PHONE}")
-    assert r["outcome"] == "edited_sent" and "[PHONE]" in web.writer.get_message(b)["sent_text"]
+    assert r["outcome"] == "edited_sent" and "[phone 1]" in web.writer.get_message(b)["sent_text"]
     assert PHONE not in everything_stored(web.engine)
     assert [e["payload"]["capture"] for e in events(web.engine, "draft_sent") if e["message_id"] == b] == ["paste"]
     assert confirm(web, c, "not_replying")["outcome"] == "not_replying"
@@ -394,7 +395,7 @@ def test_share_your_reply_on_ask_first_is_user_authored_and_unscored(web):
     out = web.client.post(f"/app/api/items/{mid}/reply", json={"text": f"Sent it. Call {PHONE}", "capture": "share"}).json()
     assert out["outcome"] == "user_authored"
     rec = web.writer.get_message(mid)
-    assert rec["scorable"] is False and "[PHONE]" in rec["sent_text"] and rec["draft_text"] is None
+    assert rec["scorable"] is False and "[phone 1]" in rec["sent_text"] and rec["draft_text"] is None
     acted = events(web.engine, "draft_acted")[0]["payload"]
     assert acted["action"] == "user_authored" and acted["capture"] == "share"
     assert web.hook.calls == []                                           # never classified: no draft to compare
@@ -491,7 +492,7 @@ def test_nudge_at_the_checkin_time_counts_copied_not_held_and_has_no_text(web, m
     assert nudge.maybe_send_nudge(deps) is True
     text = tg.sent[0]["text"] if isinstance(tg.sent[0], dict) else str(tg.sent[0])
     assert "2 copied drafts waiting" in text and "Confirm within" in text and " h" in text
-    for bad in ("club", "banner", "held", "sent", "overdue", "runs out", "urgent", "[PHONE]", PHONE):
+    for bad in ("club", "banner", "held", "sent", "overdue", "runs out", "urgent", "[phone 1]", PHONE):
         assert bad not in text.lower() or bad == "sent" and False
     ev = events(web.engine, "nudge_sent")
     assert len(ev) == 1 and ev[0]["payload"]["pending_count"] == 2 and ev[0]["payload"]["channel"] == "telegram"
