@@ -10,6 +10,7 @@ Rules enforced here:
 """
 import hashlib
 import logging
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import InterfaceError, OperationalError, TimeoutError as PoolTimeoutError
 
 from app import db
 from app.config import get_settings
@@ -63,6 +65,86 @@ def _validate_enums(values: dict[str, Any]) -> dict[str, Any]:
             v = ENUM_FIELDS[k](v).value  # raises ValueError on a bad value
         out[k] = v
     return out
+
+
+# ---------------------------------------------------------------- retry queue (D2b, NFR-6)
+# Logging must never block the user. When the database is briefly unreachable (Neon waking, a network drop, an
+# exhausted pool) the finished, validated and masked event row is parked here and written on the next successful
+# write, on every /tasks/sweep call (every ~10 minutes) and at shutdown. The idempotency key makes a retry safe: an
+# event can never be written twice. Only connection-type errors are parked; a bad event (wrong name, bad enum) still
+# raises, because that is a bug to fix, not a blip to wait out.
+# Build-level limits: in memory only (Render's disk is not kept, so a restart loses what is parked: the count of
+# events lost this way is reported); at most PENDING_MAX events; anything older than PENDING_MAX_AGE is dropped.
+RETRYABLE = (OperationalError, InterfaceError, PoolTimeoutError)
+PENDING_MAX = 1000
+PENDING_MAX_AGE = timedelta(hours=48)
+_pending: list[tuple[Engine, dict[str, Any], datetime]] = []
+_pending_lock = threading.Lock()
+_stats = {"dropped": 0, "written_late": 0}
+
+
+def pending_count() -> int:
+    with _pending_lock:
+        return len(_pending)
+
+
+def pending_stats() -> dict[str, int]:
+    return {"pending": pending_count(), **_stats}
+
+
+def reset_pending() -> None:
+    """For tests."""
+    with _pending_lock:
+        _pending.clear()
+    _stats.update(dropped=0, written_late=0)
+
+
+def _park(engine: Engine, row: dict[str, Any]) -> None:
+    now = _utcnow()
+    with _pending_lock:
+        _pending.append((engine, row, now))
+        while len(_pending) > PENDING_MAX:
+            _pending.pop(0)
+            _stats["dropped"] += 1
+            log.error("event retry queue full: dropped the oldest parked event")
+    # event name only: never the payload (it can hold masked text) and never str(exc)
+    log.warning("event %s parked for retry (database unreachable); %d waiting", row["event_name"], pending_count())
+
+
+def flush_pending() -> dict[str, int]:
+    """Try to write every parked event, oldest first. Stops at the first connection failure (the rest stay parked).
+    Never raises."""
+    written = 0
+    with _pending_lock:
+        batch = list(_pending)
+    if not batch:
+        return {**pending_stats(), "retried": 0}
+    now = _utcnow()
+    done: list[tuple] = []
+    for item in batch:
+        engine, row, parked_at = item
+        if now - parked_at > PENDING_MAX_AGE:
+            done.append(item); _stats["dropped"] += 1
+            log.error("parked event %s too old: dropped", row["event_name"])
+            continue
+        try:
+            with engine.begin() as conn:
+                conn.execute(_upsert(engine)(db.events).values(**{**row, "recorded_at": _utcnow()})
+                             .on_conflict_do_nothing(index_elements=["idempotency_key"]))
+        except RETRYABLE as e:
+            log.warning("retry of parked events paused: %s", type(e).__name__)
+            break
+        except Exception as e:  # noqa: BLE001  (a row the database will never accept: drop it, keep going)
+            log.error("parked event %s rejected (%s): dropped", row["event_name"], type(e).__name__)
+            done.append(item); _stats["dropped"] += 1
+            continue
+        done.append(item); written += 1
+    with _pending_lock:
+        for item in done:
+            if item in _pending:
+                _pending.remove(item)
+    _stats["written_late"] += written
+    return {**pending_stats(), "retried": written}
 
 
 def _upsert(engine: Engine):
@@ -122,21 +204,28 @@ class EventWriter:
         stmt = _upsert(self.engine)(db.events).values(**row).on_conflict_do_nothing(
             index_elements=["idempotency_key"]
         )
-        with self.engine.begin() as conn:
-            conn.execute(stmt)
-            # Do not trust rowcount (the Postgres driver can report it differently for ON CONFLICT DO NOTHING):
-            # the row under this key is ours if its id is the one we just generated.
-            existing = conn.execute(
-                select(db.events.c.event_id).where(db.events.c.idempotency_key == key)
-            ).scalar_one()
-            return existing, existing == row["event_id"]
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(stmt)
+                # Do not trust rowcount (the Postgres driver can report it differently for ON CONFLICT DO NOTHING):
+                # the row under this key is ours if its id is the one we just generated.
+                existing = conn.execute(
+                    select(db.events.c.event_id).where(db.events.c.idempotency_key == key)
+                ).scalar_one()
+        except RETRYABLE:
+            _park(self.engine, row)          # NFR-6: the user's action goes on; the event is written when the database is back
+            return row["event_id"], False
+        if _pending:
+            flush_pending()                  # the database answered: catch up on anything parked earlier
+        return existing, existing == row["event_id"]
 
     def log_safe(self, *args: Any, **kwargs: Any) -> tuple[str, bool] | None:
-        """Never raises: logging must not block the user (NFR-6). D2b adds the retry queue."""
+        """Never raises: logging must not block the user (NFR-6). Connection errors are already parked by log();
+        anything else (a bad event) is logged by class and skipped."""
         try:
             return self.log(*args, **kwargs)
-        except Exception:  # noqa: BLE001
-            log.exception("event write failed (will be retried once D2b lands)")
+        except Exception as e:  # noqa: BLE001
+            log.error("event write failed: %s (not retried: not a connection error)", type(e).__name__)
             return None
 
     # -------------------------------------------------------- message record

@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError as PoolTim
 from app import auth, db
 from app.config import get_settings
 from app.events import EventName, EventWriter
-from app.events.writer import make_key
+from app.events.writer import flush_pending, make_key, pending_count
 from app import tasks
 from app.share import router as share_router
 from app.web import router as web_router
@@ -38,6 +38,10 @@ async def lifespan(_: FastAPI):
     yield
     if sweeper:
         sweeper.cancel()
+    try:   # last chance to write events parked during a database blip (best effort)
+        flush_pending()
+    except Exception:  # noqa: BLE001
+        log.exception("event retry at shutdown failed")
 
 
 app = FastAPI(title="Mini Me", version=get_settings().app_version, lifespan=lifespan)
@@ -87,7 +91,10 @@ def healthz() -> dict:
     except (DBAPIError, PoolTimeoutError) as e:      # healthz says so plainly instead of a 500
         log.warning("healthz: database not reachable: %s", type(e).__name__)
         return JSONResponse({"ok": False, "detail": "database not reachable"}, status_code=503, headers={"Retry-After": "5"})
-    return {"ok": True, "version": get_settings().app_version}
+    out = {"ok": True, "version": get_settings().app_version}
+    if pending_count():
+        out["events_pending"] = pending_count()
+    return out
 
 
 @app.post("/login")

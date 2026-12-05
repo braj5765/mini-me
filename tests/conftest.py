@@ -28,6 +28,14 @@ def _env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clear_event_retry_queue():
+    from app.events import writer
+    writer.reset_pending()
+    yield
+    writer.reset_pending()
+
+
+@pytest.fixture(autouse=True)
 def _drop_pg_schemas():
     yield
     dbutil.drop_created_schemas()    # only does anything when TEST_DATABASE_URL is set (Postgres run)
