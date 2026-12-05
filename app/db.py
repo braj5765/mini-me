@@ -159,17 +159,21 @@ def get_engine() -> Engine:
 
 
 def init_db(engine: Engine | None = None, *, raise_migration_errors: bool = False) -> dict:
-    """Create tables if missing, then run the small one-off data migrations (app/migrations.py; idempotent).
-    Alembic arrives with D1b; until then the schema is create-only plus those migrations."""
+    """Bring the database to the newest schema (Alembic, app/dbmigrations), then run the small data jobs
+    (app/migrations.py; idempotent). A failed SCHEMA upgrade raises (a half-migrated schema must not serve requests);
+    a failed data job is logged and the app still starts, unless raise_migration_errors is set (`python -m app.migrate`)."""
     eng = engine or get_engine()
-    metadata.create_all(eng)
-    from app import migrations   # imported here: migrations needs the tables defined above
+    from app import dbmigrations, migrations   # imported here: both need the tables defined above
+    schema = dbmigrations.upgrade(eng)
+    result: dict = {"schema": {k: v for k, v in schema.items() if k not in ("legacy_data", "legacy_error")}}
     try:
-        return migrations.run_all(eng)
+        if schema.get("legacy_error") is not None:
+            raise schema["legacy_error"]
+        result.update(schema.get("legacy_data") or migrations.run_all(eng))
+        return result
     except Exception:  # noqa: BLE001
-        # A failed migration changes nothing (one transaction). The app still starts; only sender tags would
-        # complain. `python -m app.migrate` raises so the error is visible when run by hand.
+        # A failed data job changes nothing (one transaction). The app still starts; only sender tags would complain.
         if raise_migration_errors:
             raise
         logging.getLogger("minime.db").exception("data migration failed; nothing was changed")
-        return {"error": True}
+        return {**result, "error": True}

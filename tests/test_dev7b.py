@@ -173,7 +173,7 @@ def test_migration_failure_keeps_every_plaintext_label_and_a_rerun_finishes(tmp_
     assert "label" in cols                                                   # the plaintext column was NOT dropped
     labels = [r[0] for r in eng.connect().execute(text("SELECT label FROM sender_tags ORDER BY tag_id")).all()]
     assert labels == ["Riya", "Club core team"]                              # and nothing was overwritten
-    assert db.init_db(eng) == {"error": True}                                # startup (not raising) survives it
+    assert db.init_db(eng).get("error") is True                              # startup (not raising) survives it
     monkeypatch.undo()
     assert db.init_db(eng, raise_migration_errors=True)["sender_tags"]["migrated"] == 2   # the rerun finishes the job
 

@@ -1,7 +1,10 @@
-"""Create tables and run the one-off data migrations. Run on every deploy: python -m app.migrate"""
-from app import db
+"""Bring the database to the newest schema and run the data jobs. Run on every deploy (the app also does it at start):
+    python -m app.migrate
+Same as `alembic upgrade head` plus the one-off data jobs in app/migrations.py."""
+from app import db, dbmigrations
 
 if __name__ == "__main__":
-    result = db.init_db(raise_migration_errors=True)   # creates missing tables, then app.migrations (idempotent)
+    result = db.init_db(raise_migration_errors=True)
+    print("schema:", result["schema"], "(head is", dbmigrations.head_revision() + ")")
     print("tables ready:", ", ".join(sorted(db.metadata.tables)))
-    print("migrations:", result)
+    print("data jobs:", {k: v for k, v in result.items() if k != "schema"})

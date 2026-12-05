@@ -16,3 +16,7 @@ seed/*
 !seed/made_up_messages.txt
 !seed/made_up_replies.txt
 
+
+# Backups: encrypted, but still private. Never commit.
+backups/
+*.mmbak
