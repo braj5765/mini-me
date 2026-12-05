@@ -1,5 +1,6 @@
 """D8a real drafter tests: contract, tokens, confidence, guard behaviour, stub vs real flag, bot integration."""
 import json
+from dbutil import database_url
 import re
 from pathlib import Path
 
@@ -477,7 +478,7 @@ def test_batch_runner_pauses_retries_on_429_and_can_rerun_only_some(engine, tmp_
     from scripts import run_made_up_batch as rb
 
     monkeypatch.setenv("OWN_DATA_ONLY_MODE", "true")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{tmp_path}/b.db")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "b"))
     get_settings.cache_clear()
     from app import db as _db
     _db.get_engine.cache_clear()

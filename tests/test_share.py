@@ -1,5 +1,6 @@
 """Dev 6: share-to-draft backend (POST /api/draft, tokens, draft_copied, ask-first, sweep, /pending capture)."""
 import json
+from dbutil import database_url
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -50,7 +51,7 @@ class FakeDrafter:
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{tmp_path}/share.db")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "share"))
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_ID", str(BRAJ))
     for n in ("SHARE_ALWAYS_ASK_TOPICS", "SHARE_CONFIDENCE_FLOOR", "SHARE_DEFAULT_DOMAIN", "SHARE_MAX_CHARS"):
         monkeypatch.delenv(n, raising=False)
@@ -129,7 +130,7 @@ def test_a_name_is_required():
 
 
 def test_cli_create_list_revoke(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{tmp_path}/cli.db")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "cli"))
     get_settings.cache_clear()
     db.get_engine.cache_clear()
     from scripts import api_token

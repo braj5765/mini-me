@@ -137,7 +137,8 @@ def test_events_show_ist_and_the_stored_time_stays_utc(engine, writer):
         stored = c.execute(db.events.select().where(db.events.c.idempotency_key == "k-ist-1")).one().occurred_at
     if stored.tzinfo is None:
         stored = stored.replace(tzinfo=timezone.utc)
-    assert stored == when and stored.utcoffset() == timedelta(0)
+    assert stored == when                      # the same instant (Postgres hands it back in the session's zone)
+    assert stored.astimezone(timezone.utc).utcoffset() == timedelta(0)
 
 
 def test_tzdata_is_a_declared_dependency():

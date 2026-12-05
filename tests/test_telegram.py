@@ -1,6 +1,7 @@
 """D4a Telegram bot tests. A fake Telegram client records what the bot would send; time and the blind-sample
 dice are injected, so every flow is deterministic."""
 import json
+from dbutil import database_url
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -703,7 +704,7 @@ def test_real_client_edit_call_shape_and_error_safety():
 
 @pytest.fixture
 def api(tmp_path, monkeypatch, env):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{tmp_path}/api.db")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "api"))
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "hook-secret")
     get_settings.cache_clear()
@@ -749,7 +750,7 @@ def test_webhook_answers_200_even_if_handling_blows_up(api, monkeypatch):
 
 
 def test_bot_is_off_until_configured(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{tmp_path}/off.db")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "off"))
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
     get_settings.cache_clear()
     db.get_engine.cache_clear()

@@ -1,9 +1,9 @@
 import pytest
-from sqlalchemy import create_engine
 
 from app import db
 from app.config import Settings, get_settings
 from app.events import EventWriter
+import dbutil
 
 
 _ENV_THAT_CHANGES_BEHAVIOUR = (
@@ -27,11 +27,18 @@ def _env(monkeypatch):
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _drop_pg_schemas():
+    yield
+    dbutil.drop_created_schemas()    # only does anything when TEST_DATABASE_URL is set (Postgres run)
+
+
 @pytest.fixture
 def engine(tmp_path):
-    eng = create_engine(f"sqlite+pysqlite:///{tmp_path}/t.db", future=True)
+    eng = dbutil.make_engine(tmp_path)
     db.metadata.create_all(eng)
-    return eng
+    yield eng
+    eng.dispose()
 
 
 @pytest.fixture

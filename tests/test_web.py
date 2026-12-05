@@ -1,6 +1,7 @@
 """Dev 7: installable web app + capture (decisions 5.20 pt 3, 5.21, 5.23): guards, web draft, blind sample, waiting
 list, confirm actions, sender tags and the re-run, nudge, sweep, share target, static files."""
 import json
+from dbutil import database_url
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -43,7 +44,7 @@ class Hook:
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{tmp_path}/web.db")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "web"))
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_ID", str(BRAJ))
     for n in ("SHARE_ALWAYS_ASK_TOPICS", "SHARE_CONFIDENCE_FLOOR", "TEST_MODE"):
         monkeypatch.delenv(n, raising=False)

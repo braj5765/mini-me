@@ -1,4 +1,5 @@
 import pytest
+from dbutil import database_url
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 
@@ -16,7 +17,7 @@ def test_password_hash_roundtrip():
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    url = f"sqlite+pysqlite:///{tmp_path}/app.db"
+    url = database_url(tmp_path, "app")
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("LOGIN_PASSWORD_HASH", auth.hash_password("a-long-test-password"))
     get_settings.cache_clear()
