@@ -4,7 +4,9 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError as PoolTimeoutError
 
 from app import auth, db
 from app.config import get_settings
@@ -45,6 +47,31 @@ app.include_router(tasks.router)
 app.include_router(web_router.router)
 
 
+def _db_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    # Neon waking from sleep, a brief network drop, or an exhausted pool: tell the caller to retry, do not crash.
+    # Log the class and path only: never str(exc) (it can carry SQL) and never the request body.
+    log.warning("database unavailable on %s %s: %s", request.method, request.url.path, type(exc).__name__)
+    return JSONResponse({"detail": "The database is waking up. Try again in a few seconds."}, status_code=503,
+                        headers={"Retry-After": "5"})
+
+
+@app.exception_handler(OperationalError)
+async def _operational_error(request: Request, exc: OperationalError):
+    return _db_unavailable(request, exc)
+
+
+@app.exception_handler(PoolTimeoutError)
+async def _pool_timeout(request: Request, exc: PoolTimeoutError):
+    return _db_unavailable(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _unhandled(request: Request, exc: Exception):
+    # Anything else: a plain 500 with no internals. Class and path only in the log (message text must never reach logs).
+    log.error("unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path)
+    return JSONResponse({"detail": "Something went wrong."}, status_code=500)
+
+
 def current_user(request: Request) -> str:
     user = auth.read_session_token(request.cookies.get(auth.COOKIE))
     if not user:
@@ -54,8 +81,12 @@ def current_user(request: Request) -> str:
 
 @app.get("/healthz")
 def healthz() -> dict:
-    with db.get_engine().connect() as conn:
-        conn.execute(text("select 1"))
+    try:
+        with db.get_engine().connect() as conn:
+            conn.execute(text("select 1"))
+    except (DBAPIError, PoolTimeoutError) as e:      # healthz says so plainly instead of a 500
+        log.warning("healthz: database not reachable: %s", type(e).__name__)
+        return JSONResponse({"ok": False, "detail": "database not reachable"}, status_code=503, headers={"Retry-After": "5"})
     return {"ok": True, "version": get_settings().app_version}
 
 

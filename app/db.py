@@ -155,7 +155,15 @@ item_tags = Table(
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().sqlalchemy_url, pool_pre_ping=True, future=True)
+    url = get_settings().sqlalchemy_url
+    # hide_parameters: a failed statement must never put message text (bound parameters) into an error or a log.
+    kwargs: dict = {"pool_pre_ping": True, "future": True, "hide_parameters": True}
+    if url.startswith("postgresql"):
+        # Neon suspends compute after 5 idle minutes and the first connection after that can be slow: wait up to 15 s,
+        # retire pooled connections before Neon would drop them, and keep the pool small (free plan, one user).
+        kwargs.update(pool_recycle=240, pool_size=3, max_overflow=2, pool_timeout=20,
+                      connect_args={"connect_timeout": 15})
+    return create_engine(url, **kwargs)
 
 
 def init_db(engine: Engine | None = None, *, raise_migration_errors: bool = False) -> dict:
