@@ -9,9 +9,9 @@ Flow for one message (decisions 4 step 2, 5.2 confidence, 5.16, 5.17 pt 3):
 
 LLM guard: incoming text is third-party text, so by default the call is flagged
 `contains_third_party_text=True` and the guard in app/llm/base.py refuses it for any provider not marked
-no-training-verified. v0.1 (own / made-up messages only, decision given 7 Nov 2026) can switch on an explicit
-OWN_DATA_ONLY_MODE: the drafter then declares the text own / made-up. The guard itself is not changed.
-Every draft logs `data_mode` so this stays auditable. REMOVE the mode before real third-party messages (D3b/M2).
+no-training-verified (Groq only, since M2). The v0.1 OWN_DATA_ONLY_MODE was removed at M2: the drafter always
+declares the text third-party. Every draft still logs `data_mode` (`third_party_guarded`), so older rows made under
+the old mode stay recognisable and are never mixed into real results (app/results/stats.py).
 """
 import json
 import logging
@@ -139,7 +139,6 @@ class LLMDrafter:
             masked_text=req.masked_text.replace("</incoming_message>", "< /incoming_message>"),
         )
         allowed = [req.masked_text, *[i["text"] for items in retrieved.values() for i in items]]
-        own_mode = bool(self.settings.own_data_only_mode)
 
         messages = [Message("system", system), Message("user", user)]
         t0 = time.monotonic()
@@ -148,7 +147,7 @@ class LLMDrafter:
         while True:
             try:
                 raw = self.llm.complete(messages, max_tokens=self.settings.drafter_max_tokens, temperature=TEMPERATURE,
-                                        contains_third_party_text=not own_mode)
+                                        contains_third_party_text=True)
             except LLMError as e:
                 msg = str(e)
                 reason = ("provider_not_verified" if "no-training" in msg
@@ -185,7 +184,7 @@ class LLMDrafter:
             meta={
                 "prompt_version": self.prompt_version, "confidence_method": CONFIDENCE_METHOD,
                 "provider": self.llm.provider, "model": self.llm.model, "llm_ms": llm_ms, "retries": retries,
-                "data_mode": "own_or_made_up" if own_mode else "third_party_guarded",
+                "data_mode": "third_party_guarded",
                 "self_model_version": self.store.version_tag(),
                 "retrieved": {k: len(v) for k, v in retrieved.items()},
             },

@@ -63,7 +63,7 @@ def list_pending(engine: Engine, settings: Settings, *,
     m = db.message_records
     ids = [t["message_id"] for t in threads if t["message_id"].startswith("sh-")]
     if not ids:
-        return {"items": [], "copied": 0, "held": 0, "not_copied": 0, "test_mode": settings.test_mode}
+        return {"items": [], "copied": 0, "held": 0, "not_copied": 0}
     with engine.connect() as conn:
         recs = {r["message_id"]: dict(r) for r in conn.execute(
             select(m).where(and_(m.c.message_id.in_(ids), m.c.channel.in_(SHARE_CHANNELS)))).mappings().all()}
@@ -96,4 +96,4 @@ def list_pending(engine: Engine, settings: Settings, *,
     items.sort(key=lambda c: c["deadline_at"])
     return {"items": items, "copied": sum(1 for i in items if i["kind"] == "copied"),
             "held": sum(1 for i in items if i["kind"] == "held"),
-            "not_copied": sum(1 for i in items if i["kind"] == "not_copied"), "test_mode": settings.test_mode}
+            "not_copied": sum(1 for i in items if i["kind"] == "not_copied")}

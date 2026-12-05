@@ -66,17 +66,13 @@ def ref(masked_incoming: str | None) -> str:
     return f'"{snippet(masked_incoming or "", 40)}"'
 
 
-TEST_MODE_LABEL = "Test mode \u2014 made-up or own messages only"
-NOT_KEPT = "message not kept in test mode"
+NOT_KEPT = "message text already deleted"      # the 7-day rule (5.14 pt 3) removed it
 
 
-def draft_message(d: DraftResult, number: int | None = None, masked_incoming: str | None = None,
-                  *, test_mode: bool = False) -> str:
+def draft_message(d: DraftResult, number: int | None = None, masked_incoming: str | None = None) -> str:
     tag = " (stub: placeholder until real drafting is built)" if d.is_stub else ""
     head = f"Draft #{number}{tag}" if number else f"Draft{tag}"
-    if test_mode:   # 5.23 pt 3: shared incoming text is not kept; every draft says so
-        head += f"\n{TEST_MODE_LABEL}"
-    re_line = f"Re: {ref(masked_incoming)}\n" if masked_incoming else (f"Re: ({NOT_KEPT})\n" if test_mode else "")
+    re_line = f"Re: {ref(masked_incoming)}\n" if masked_incoming else ""
     return (
         f"{head}\n{re_line}"
         f"Confidence: {confidence_label(d.confidence)} {confidence_bar(d.confidence)} ({d.confidence:.2f})\n"

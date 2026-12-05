@@ -19,9 +19,14 @@ from app.telegram.bot import BotDeps, handle_update
 
 # ------------------------------------------------------------------------------------------ fakes
 class ScriptedLLM(_Base):
-    """Returns the queued replies in order. Provider 'gemini' is NOT no-training-verified, so the real guard
-    refuses third-party text unless the caller declares the text own / made-up."""
+    """Returns the queued replies in order. Provider 'gemini' is NOT no-training-verified; the stand-in skips the
+    real guard (as a verified provider would) unless a test sets verified = False."""
     provider = "gemini"
+    verified = True
+
+    def _guard(self, contains_third_party_text):
+        if not self.verified:
+            super()._guard(contains_third_party_text)
 
     def __init__(self, *replies, model="fake-model"):
         super().__init__(model)
@@ -45,10 +50,8 @@ def J(*classes, reason="changed"):
     return {"classes": list(classes), "reason": reason}
 
 
-def make_clf(engine, llm, monkeypatch=None, *, own=True, notify=False):
-    if monkeypatch is not None:
-        monkeypatch.setenv("OWN_DATA_ONLY_MODE", "true" if own else "false")
-        get_settings.cache_clear()
+def make_clf(engine, llm, monkeypatch=None, *, notify=False):
+    get_settings.cache_clear()
     return EditClassifier(engine, EventWriter(engine), settings=get_settings(), llm=llm, notify=notify)
 
 
@@ -333,9 +336,10 @@ def test_items_used_are_copied_as_a_hint_and_change_nothing(engine, writer, monk
         {"layer": "voice", "item_id": "sm_1"}, {"layer": "decision", "item_id": "sm_2"}]
 
 
-def test_guard_blocks_unverified_provider_when_own_data_mode_is_off(engine, writer, monkeypatch):
+def test_guard_blocks_an_unverified_provider(engine, writer, monkeypatch):
     llm = ScriptedLLM(J("voice"))
-    clf = make_clf(engine, llm, monkeypatch, own=False)
+    llm.verified = False
+    clf = make_clf(engine, llm, monkeypatch)
     seed(writer, "m1", "Haan aa jaunga", "Haan bhai pakka aa jaunga")
     res = clf.classify("m1")
     assert res.status == "failed" and res.reason == "provider_not_verified"
@@ -343,15 +347,14 @@ def test_guard_blocks_unverified_provider_when_own_data_mode_is_off(engine, writ
     assert PROVIDERS["gemini"].no_training_verified is False               # the guard itself is unchanged
 
 
-def test_own_data_mode_declares_text_own_only_for_rows_made_under_it(engine, writer, monkeypatch):
+def test_every_call_declares_the_text_third_party(engine, writer, monkeypatch):
     llm = ScriptedLLM(J("voice"), J("voice"))
-    clf = make_clf(engine, llm, monkeypatch, own=True)
+    clf = make_clf(engine, llm, monkeypatch)
     seed(writer, "own", "Haan aa jaunga", "Haan bhai pakka aa jaunga", data_mode="own_or_made_up")
     seed(writer, "real", "Haan aa jaunga", "Haan bhai pakka aa jaunga", data_mode="third_party_guarded")
     assert clf.classify("own").status == "classified"
-    assert llm.calls[0]["third_party"] is False
-    assert clf.classify("real").reason == "provider_not_verified"          # real text stays behind the guard
-    assert llm.calls[1]["third_party"] is True
+    assert clf.classify("real").status == "classified"
+    assert [c["third_party"] for c in llm.calls] == [True, True]
 
 
 def test_prompt_wraps_texts_and_neutralises_closing_tags(engine, writer, monkeypatch):
@@ -399,7 +402,6 @@ class RealishDrafter:
 @pytest.fixture
 def bot(engine, monkeypatch):
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_ID", str(BRAJ))
-    monkeypatch.setenv("OWN_DATA_ONLY_MODE", "true")
     get_settings.cache_clear()
     fake, clock = FakeTelegram(), Clock()
     writer = EventWriter(engine)

@@ -84,33 +84,24 @@ def mk(web, text=MSG, copied=True):
     return r["message_id"]
 
 
-# ----------------------------------------------------------------------------- test-mode guard (5.23 pt 3)
-def test_incoming_text_is_masked_used_for_the_draft_and_not_stored(web):
+# ----------------------------------------------------------------------------- masking at the door (M2)
+def test_incoming_text_is_masked_used_for_the_draft_and_kept_masked(web):
     r = draft(web).json()
-    assert r["action"] == "draft" and r["test_mode"] is True and "made-up or own" in r["test_mode_label"]
+    assert r["action"] == "draft" and "test_mode" not in r and "test_mode_label" not in r
     assert "[phone 1]" in r["masked_text"] and PHONE not in r["masked_text"]        # shown masked on screen
     assert web.drafter.requests[0].masked_text == "Is the club meet on Friday at 5? Call [phone 1]"
     rec = record(web.engine)
-    assert rec["incoming_text"] is None and rec["draft_text"] and PHONE not in rec["draft_text"]
-    stored = everything_stored(web.engine)
-    assert PHONE not in stored and "club meet" not in stored                       # the incoming message is nowhere
-    assert events(web.engine, "message_received")[0]["payload"]["text_kept"] is False
+    assert rec["incoming_text"] == "Is the club meet on Friday at 5? Call [phone 1]" and PHONE not in rec["draft_text"]
+    assert PHONE not in everything_stored(web.engine)                              # the number is nowhere in the clear
+    assert events(web.engine, "message_received")[0]["payload"]["text_kept"] is True
 
 
-def test_with_test_mode_off_the_masked_text_is_kept(web, monkeypatch):
-    monkeypatch.setenv("TEST_MODE", "false")
-    get_settings.cache_clear()
-    r = draft(web).json()
-    assert r["test_mode"] is False and r["test_mode_label"] is None
-    assert record(web.engine)["incoming_text"] == "Is the club meet on Friday at 5? Call [phone 1]"
-
-
-def test_shortcut_responses_carry_the_test_mode_label_and_json_flag(web):
+def test_shortcut_responses_carry_no_test_mode_label(web):
     h = {"Authorization": f"Bearer {web.token}", "Content-Type": "text/plain"}
     r = web.client.post("/api/draft?format=text", content=b"Is the club meet on Friday?", headers=h)
-    assert r.status_code == 200 and r.headers["x-mini-me-test-mode"] == "on" and "Test mode" not in r.text
+    assert r.status_code == 200 and "x-mini-me-test-mode" not in r.headers and "Test mode" not in r.text
     j = web.client.post("/api/draft?format=json", content=b"Will you come on Saturday?", headers=h).json()
-    assert j["test_mode"] is True and j["test_mode_label"].startswith("Test mode")
+    assert "test_mode" not in j and "test_mode_label" not in j
 
 
 # ----------------------------------------------------------------------------- copy-first guard (5.23 pt 1)
@@ -298,14 +289,14 @@ def test_held_draft_is_not_sent_to_telegram_pending(web, monkeypatch):
 
 
 # ----------------------------------------------------------------------------- waiting list + confirm (5.21 pt 3)
-def test_waiting_list_lists_copied_and_held_with_test_mode_note(web, monkeypatch):
+def test_waiting_list_lists_copied_and_held(web, monkeypatch):
     a = mk(web, "Is the club meet on Friday?", copied=True)
     n = mk(web, "Will you bring the banner?", copied=False)               # never copied: "Not copied" (5.24 pt 3)
     p = web.client.get("/app/api/pending").json()
     assert {i["message_id"]: i["kind"] for i in p["items"]} == {a: "copied", n: "not_copied"}
     assert p["copied"] == 1 and p["held"] == 0 and p["not_copied"] == 1
     c = [i for i in p["items"] if i["message_id"] == a][0]
-    assert c["kind"] == "copied" and c["incoming"] is None and c["incoming_note"] == "message not kept in test mode"
+    assert c["kind"] == "copied" and c["incoming"] and "test mode" not in str(c.get("incoming_note", "")).lower()
     assert c["confirm_within_hours"] in (23, 24) and c["draft"] and "[phone 1]" not in "x"
     monkeypatch.setenv("WEB_BLIND_RATIO", "1")
     get_settings.cache_clear()

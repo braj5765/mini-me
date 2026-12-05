@@ -23,6 +23,4 @@ def build_drafter(settings: Settings, engine: Engine) -> Drafter:
     if mode == "auto" and not configured:
         log.warning("LLM_PROVIDER / LLM_MODEL not set: using the stub drafter")
         return StubDrafter()
-    if settings.own_data_only_mode:
-        log.warning("OWN_DATA_ONLY_MODE is on: drafts declare incoming text as own / made-up (v0.1 only)")
     return LLMDrafter(get_llm(), SelfModelStore(engine), settings=settings)

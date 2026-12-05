@@ -3,8 +3,13 @@
 Privacy guard (5.14 point 6): third-party message text may only go to a provider whose terms are
 marked `no_training_verified=True` in PROVIDERS. Free tiers usually are NOT verified, so they can be
 used for own / made-up text only. Flip the flag only after you have read the provider's current terms.
+
+M2 (5 Dec 2026): Groq is verified. `openai_compat` is a generic client (Groq, OpenRouter, Ollama ...), so its
+provider flag stays False and the verification is attached to the ENDPOINT: only https://api.groq.com is accepted
+(VERIFIED_ENDPOINTS). Any other base URL is refused for third-party text, exactly as before.
 """
 from dataclasses import dataclass
+from urllib.parse import urlparse
 from typing import Protocol
 
 import httpx
@@ -37,6 +42,24 @@ PROVIDERS: dict[str, ProviderInfo] = {
 }
 
 
+# Endpoints whose current terms were read and found to give no training on API inputs (decision 5.25 pt 3).
+# Groq: Services Agreement section 4 (no training on inputs or outputs); zero data retention switched on for the
+# account on 5 Dec 2026 (Inference APIs, free plan). Batch and fine-tuning are NOT used with real text.
+# Re-check at M7 (privacy audit) and before any beta.
+VERIFIED_ENDPOINTS: dict[str, ProviderInfo] = {
+    "api.groq.com": ProviderInfo("groq", True, "No training (Services Agreement s.4); ZDR on since 5 Dec 2026."),
+}
+
+
+def verified_endpoint(base_url: str | None) -> ProviderInfo | None:
+    """The verification for an openai_compat base URL, or None. https only, and the exact host."""
+    try:
+        u = urlparse((base_url or "").strip())
+    except ValueError:
+        return None
+    return VERIFIED_ENDPOINTS.get(u.hostname or "") if u.scheme == "https" else None
+
+
 class LLMClient(Protocol):
     provider: str
     model: str
@@ -53,7 +76,11 @@ class _Base:
 
     def _guard(self, contains_third_party_text: bool) -> None:
         info = PROVIDERS[self.provider]
-        if contains_third_party_text and not info.no_training_verified:
+        verified = info.no_training_verified
+        if self.provider == "openai_compat" and not verified:
+            ep = verified_endpoint(get_settings().openai_compat_base_url)
+            verified = bool(ep and ep.no_training_verified)
+        if contains_third_party_text and not verified:
             raise LLMError(
                 f"Provider '{self.provider}' is not marked no-training-verified; refusing to send "
                 "third-party message text. Use own/made-up text, or verify terms and set the flag."

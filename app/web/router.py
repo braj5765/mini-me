@@ -114,8 +114,7 @@ async def share_target(request: Request) -> HTMLResponse:
 def _view(out: service.ShareOutcome, settings: Settings) -> dict:
     action = "held" if (out.action == "draft" and out.shown_state == "blind") else out.action
     v = {"message_id": out.message_id or None, "action": action, "masked_text": out.masked_text,
-         "masked_count": out.masked_count, "test_mode": out.test_mode,
-         "test_mode_label": service.TEST_MODE_LABEL if out.test_mode else None,
+         "masked_count": out.masked_count,
          "confirm_within_hours": out.window_hours}
     if action == "draft":
         v.update(draft=out.draft, confidence_label=out.confidence_label, why=out.why, unrestored_tokens=out.unrestored)
@@ -133,8 +132,7 @@ def _view(out: service.ShareOutcome, settings: Settings) -> dict:
 def session(request: Request) -> dict:
     s = get_settings()
     user = auth.read_session_token(request.cookies.get(auth.COOKIE))
-    return {"signed_in": bool(user), "test_mode": s.test_mode,
-            "test_mode_label": service.TEST_MODE_LABEL if s.test_mode else None}
+    return {"signed_in": bool(user)}
 
 
 @router.post("/app/api/session")
@@ -188,8 +186,7 @@ def get_item(message_id: str, request: Request, _u: str = Depends(web_user)) -> 
     if not rec or rec.get("channel") not in service.SHARE_CHANNELS:
         raise HTTPException(status_code=404, detail="No such item")
     held = rec.get("shown_state") == "blind" and rec.get("outcome") not in ("sent_as_is", "edited_sent")
-    v = {"message_id": message_id, "outcome": rec.get("outcome"), "test_mode": settings.test_mode,
-         "test_mode_label": service.TEST_MODE_LABEL if settings.test_mode else None,
+    v = {"message_id": message_id, "outcome": rec.get("outcome"),
          "masked_text": rec.get("incoming_text"), "contact_type": rec.get("contact_type")}
     if held:
         v["action"] = "held"

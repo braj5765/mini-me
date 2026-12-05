@@ -328,3 +328,37 @@ def test_event_payloads_carry_no_real_name_even_if_one_is_passed(engine):
 def test_the_pseudonym_for_a_contact_is_stable_and_not_the_name():
     from app.privacy.masking import pseudonymise
     assert pseudonymise("Rahul Sharma") == pseudonymise("rahul sharma") and "Rahul" not in pseudonymise("Rahul Sharma")
+
+
+# ----------------------------------------------------------------------------- Groq endpoint verification (M2)
+@pytest.mark.parametrize("url,ok", [
+    ("https://api.groq.com/openai/v1", True),
+    ("https://API.GROQ.COM/openai/v1", True),
+    ("http://api.groq.com/openai/v1", False),
+    ("https://api.groq.com.evil.example/v1", False),
+    ("https://evil.example/api.groq.com", False),
+    ("https://user@evil.example/", False),
+    ("https://api.openai.com/v1", False),
+    ("not a url", False),
+    ("", False),
+])
+def test_only_https_groq_endpoint_is_verified(url, ok):
+    from app.llm.base import verified_endpoint
+    assert bool(verified_endpoint(url)) is ok
+
+
+def test_provider_flags_stay_false_and_groq_is_verified_by_endpoint(monkeypatch):
+    from app.llm import base as b
+    assert all(p.no_training_verified is False for p in b.PROVIDERS.values())
+    msgs = [b.Message("user", "q")]
+    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", "https://api.groq.com/openai/v1")
+    get_settings.cache_clear()
+    b.OpenAICompatClient("m")._guard(True)                       # verified: no error
+    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", "https://example.com/v1")
+    get_settings.cache_clear()
+    with pytest.raises(b.LLMError):
+        b.OpenAICompatClient("m")._guard(True)
+    for cls in (b.GeminiClient, b.AnthropicClient):
+        with pytest.raises(b.LLMError):
+            cls("m")._guard(True)
+    get_settings.cache_clear()

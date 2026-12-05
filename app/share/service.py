@@ -16,7 +16,6 @@ Rules applied here:
 - Copy is not sent: `log_copied` writes only a `draft_copied` event and changes no outcome (5.20 pt 3).
 
 Dev 7 additions (decisions 5.21, 5.23):
-- Test-mode guard: with TEST_MODE on (until M2) the incoming text is masked, used for the draft, and NOT stored.
 - Copy-first guard: text that equals the last draft is refused (the user forgot to copy the message first).
 - Web share (`web_share`) draws a blind sample (~1 in 10): the draft is stored masked but never returned until
   the user's reply has been captured (5.15 pt 3).
@@ -47,7 +46,6 @@ from app.telegram.store import ThreadStore
 
 log = logging.getLogger("minime.share")
 
-TEST_MODE_LABEL = "Test mode \u2014 made-up or own messages only"
 COPY_FIRST_TEXT = ("That is the draft I just made. Copy the message you want a reply to first, "
                    "then try again.")
 SHARE_CHANNELS = ("shortcut", "web_share")
@@ -83,7 +81,6 @@ class ShareOutcome:
     error: str | None = None                 # failed: short code (provider_not_verified, rate_limited, ...)
     window_hours: float = 24.0
     shown_state: str = "shown"               # shown | blind (blind: no draft, confidence or why is returned)
-    test_mode: bool = False                  # the "Test mode" label goes on every draft response (5.23 pt 3)
     message: str | None = None               # copy_first: what to tell the user
 
 
@@ -149,7 +146,7 @@ def create_share_draft(
         raise ShareError(413, f"The shared text is longer than {settings.share_max_chars} characters.")
     if matches_last_draft(engine, raw):      # nothing is stored, logged or sent to a model
         return ShareOutcome(message_id="", channel=channel, domain=settings.share_default_domain,
-                            action="copy_first", message=COPY_FIRST_TEXT, test_mode=settings.test_mode)
+                            action="copy_first", message=COPY_FIRST_TEXT)
 
     # 1. Mask locally, before storage and before any model call. The real values behind the tokens go into the
     #    encrypted per-message mapping (never sent to a model, deleted under the 7-day rule).
@@ -163,17 +160,16 @@ def create_share_draft(
     common = _common(channel, domain)
     window = settings.telegram_capture_window_hours      # one capture window shared with Telegram (design §8 note 8)
     out = ShareOutcome(message_id=mid, channel=channel, domain=domain, action="draft", masked_text=masked,
-                       masked_count=res.total, masked_by_kind=found, window_hours=window, test_mode=settings.test_mode)
+                       masked_count=res.total, masked_by_kind=found, window_hours=window)
     entry = entry or channel
 
-    # 2. Store masked (test-mode guard, 5.23 pt 3: the incoming text is NOT stored while TEST_MODE is on);
-    #    log the arrival.
-    kept = {} if settings.test_mode else {"incoming_text": masked}
+    # 2. Store the masked text (deleted by the 7-day rule, D3b); log the arrival.
+    kept = {"incoming_text": masked}
     writer.upsert_message(
         mid, channel=channel, domain=domain, contact_type=CONTACT_TYPE, contact_pseudonym=pseud,
         device_type=DEVICE_TYPE, mode=MODE, outcome="waiting", **kept)
     received = {"sender_type": "unknown", "origin": origin, "masked_count": res.total, "masked_by_kind": found, "entry": entry,
-                "text_kept": not settings.test_mode}
+                "text_kept": True}
     if retry_of:
         received["retry_of"] = retry_of
     writer.log(EventName.message_received, message_id=mid, payload=received, **common)

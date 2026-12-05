@@ -13,7 +13,6 @@
     item: null, last: null, incoming: null, tags: null, copyNo: {}, queue: new Map(), timer: null,
     nonce: Math.random().toString(36).slice(2), pending: null, steps: 0, stepTimers: [], selTag: null, tagNote: '',
   };
-  const TEST = 'Test mode — made-up or own messages only';
 
   // ------------------------------------------------------------------ tiny DOM helper
   function h(tag, props, ...kids) {
@@ -88,7 +87,6 @@
   function frame(opts) {
     const where = opts.where === false ? null : h('span', { class: 'mm-where' }, opts.where || '');
     const main = h('main', { class: 'mm-main' },
-      S.session && S.session.test_mode ? h('div', { class: 'mm-test' }, h('span', { 'aria-hidden': 'true' }, 'ⓘ'), TEST) : null,
       opts.body);
     return h('div', { class: 'mm-phone' },
       h('header', { class: 'mm-head' }, h('span', { class: 'mm-logo' }, h('span', { class: 'mm-dot', 'aria-hidden': 'true' }), 'Mini Me'), where),
@@ -109,7 +107,7 @@
   // ------------------------------------------------------------------ boot
   async function start() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-    try { S.session = await api('/app/api/session'); } catch (e) { S.session = { signed_in: false, test_mode: true }; if (e.kind === 'network') { S.session.offline = true; } }
+    try { S.session = await api('/app/api/session'); } catch (e) { S.session = { signed_in: false }; if (e.kind === 'network') { S.session.offline = true; } }
     history.replaceState({ i: 0 }, ''); S.idx = 0; S.screens = [{ name: 'home', data: {} }];
     if (!S.session.signed_in) {
       if (S.session.offline) return go('offline', {}, { replace: true });

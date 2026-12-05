@@ -4,7 +4,7 @@
     python -m scripts.run_made_up_batch seed/made_up_messages.txt --out batch_report.md
 
 Reads the self-model from DATABASE_URL (read-only; nothing is written) and uses LLM_PROVIDER / LLM_MODEL
-with OWN_DATA_ONLY_MODE=true (made-up text only). Messages are masked first, exactly as the bot does.
+(made-up text only; the provider must be no-training-verified, which Groq is since M2). Messages are masked first, exactly as the bot does.
 This is the model call only; Telegram round-trip time is on top (see the dev doc).
 """
 import argparse
@@ -37,9 +37,6 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     s = get_settings()
-    if not s.own_data_only_mode:
-        print("Set OWN_DATA_ONLY_MODE=true to run made-up messages on an unverified provider.", file=sys.stderr)
-        return 1
     engine = db.get_engine()
     store = SelfModelStore(engine)
     drafter = LLMDrafter(get_llm(), store, settings=s, prompt_version=a.prompt)

@@ -59,7 +59,7 @@ def store(engine):
 
 @pytest.fixture
 def own_mode(monkeypatch):
-    monkeypatch.setenv("OWN_DATA_ONLY_MODE", "true")
+    """Kept as a no-op name so the tests below read the same; the test LLM is a verified stand-in."""
     get_settings.cache_clear()
 
 
@@ -94,7 +94,7 @@ def test_audit_meta_has_versions_provider_model_timing(store, own_mode):
     m = r.meta
     assert m["prompt_version"] == PROMPT_VERSION == "drafter-v0.2" and m["provider"] == "fake" and m["model"] == "fake-model-1"
     assert m["confidence_method"] == "conf-0.1" and isinstance(m["llm_ms"], int) and m["retries"] == 0
-    assert m["self_model_version"] == store.version_tag() and m["data_mode"] == "own_or_made_up"
+    assert m["self_model_version"] == store.version_tag() and m["data_mode"] == "third_party_guarded"
     assert set(m["retrieved"]) == {"voice", "decision", "fact"}
 
 
@@ -229,22 +229,13 @@ def test_guard_flags_are_all_still_unverified():
     assert all(p.no_training_verified is False for p in llm_base.PROVIDERS.values())
 
 
-def test_without_the_mode_incoming_text_is_flagged_third_party(store, monkeypatch):
-    monkeypatch.delenv("OWN_DATA_ONLY_MODE", raising=False)
-    get_settings.cache_clear()
+def test_incoming_text_is_always_flagged_third_party(store):
     llm = ScriptedLLM(ok())
     r = make(llm, store).draft(_req())
     assert llm.calls[0]["third_party"] is True and r.meta["data_mode"] == "third_party_guarded"
 
 
-def test_with_the_mode_the_text_is_declared_own_or_made_up(store, own_mode):
-    llm = ScriptedLLM(ok())
-    make(llm, store).draft(_req())
-    assert llm.calls[0]["third_party"] is False
-
-
-def test_real_guard_refuses_drafting_when_the_mode_is_off(store, monkeypatch):
-    monkeypatch.delenv("OWN_DATA_ONLY_MODE", raising=False)
+def test_real_guard_refuses_drafting_on_an_unverified_provider(store, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     get_settings.cache_clear()
 
@@ -255,24 +246,6 @@ def test_real_guard_refuses_drafting_when_the_mode_is_off(store, monkeypatch):
     with pytest.raises(DraftError) as e:
         make(GeminiClient("some-model"), store).draft(_req())
     assert e.value.reason == "provider_not_verified"
-
-
-def test_real_guard_lets_made_up_text_through_in_own_data_mode(store, own_mode, monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "k")
-    get_settings.cache_clear()
-    sent = {}
-
-    class Resp:
-        def raise_for_status(self): pass
-        def json(self): return {"candidates": [{"content": {"parts": [{"text": json.dumps(ok())}]}}]}
-
-    def fake_post(url, headers, json, timeout=None):  # noqa: A002
-        sent["url"] = url
-        return Resp()
-
-    monkeypatch.setattr(llm_base.httpx, "post", fake_post)
-    r = make(GeminiClient("some-model"), store).draft(_req())
-    assert r.text and "generativelanguage" in sent["url"]
 
 
 def test_provider_errors_become_draft_errors_without_leaking(store, own_mode):
@@ -357,7 +330,7 @@ def test_draft_generated_event_logs_versions_items_and_not_stub(bot):
     ev = _events(bot, "draft_generated")[0]
     p = ev["payload"]
     assert p["is_stub"] is False and p["prompt_version"] == PROMPT_VERSION and p["drafter"] == "llm"
-    assert p["provider"] == "fake" and p["model"] == "fake-model-1" and p["data_mode"] == "own_or_made_up"
+    assert p["provider"] == "fake" and p["model"] == "fake-model-1" and p["data_mode"] == "third_party_guarded"
     assert p["items_used"] and "item_id" in p["items_used"][0] and p["llm_ms"] >= 0
     assert ev["self_model_version"].startswith("sm-0.1-")
     rec = _record(bot)
@@ -434,7 +407,7 @@ def test_reasoning_effort_is_sent_only_when_set(monkeypatch):
 
 
 def test_empty_model_content_becomes_a_clean_bad_output(store, own_mode, monkeypatch):
-    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", "http://x/v1")
+    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", "https://api.groq.com/openai/v1")
     get_settings.cache_clear()
     _compat_post(monkeypatch, {}, reply=None)
     with pytest.raises(DraftError) as e:
@@ -443,7 +416,7 @@ def test_empty_model_content_becomes_a_clean_bad_output(store, own_mode, monkeyp
 
 
 def test_http_429_is_reported_as_rate_limited_without_leaking(store, own_mode, monkeypatch):
-    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", "http://x/v1")
+    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", "https://api.groq.com/openai/v1")
     monkeypatch.setenv("OPENAI_COMPAT_API_KEY", "sk-secret-123")
     get_settings.cache_clear()
     _compat_post(monkeypatch, {}, status=429)
@@ -477,7 +450,6 @@ def test_http_errors_report_the_status_code_but_never_the_key(monkeypatch):
 def test_batch_runner_pauses_retries_on_429_and_can_rerun_only_some(engine, tmp_path, monkeypatch, capsys):
     from scripts import run_made_up_batch as rb
 
-    monkeypatch.setenv("OWN_DATA_ONLY_MODE", "true")
     monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "b"))
     get_settings.cache_clear()
     from app import db as _db

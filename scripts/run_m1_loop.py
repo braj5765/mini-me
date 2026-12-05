@@ -6,7 +6,7 @@
 
 It drives the real bot code (`handle_update`) with a recording stand-in for Telegram and a throw-away SQLite file
 (`m1_loop_run.db`, deleted at the start). Nothing touches Neon, Fly or Telegram. Made-up messages only.
-`--live` needs a provider key and sets OWN_DATA_ONLY_MODE=true for this run, as v0.1 allows (decision 5.18).
+`--live` needs a provider key and needs a verified provider (Groq, since M2).
 
 What the "user" does, per message number n (a fixed plan, so runs can be compared):
   n % 10 in 1,2,3 -> taps "Sent as is"      4 -> sends the draft with a cosmetic change (greeting / emoji / punctuation)
@@ -59,7 +59,10 @@ def _offline_model():
         return "yes"
 
     class Offline(_Base):
-        provider = "gemini"   # not no-training-verified: the real guard still applies
+        provider = "gemini"
+
+        def _guard(self, contains_third_party_text):   # offline stand-in: nothing leaves the machine
+            return None
 
         def _call(self, messages, max_tokens, temperature):
             system, user = messages[0].content, messages[-1].content
@@ -100,7 +103,6 @@ def main(argv=None) -> int:
     os.environ["TELEGRAM_ALLOWED_USER_ID"] = str(USER)
     os.environ["TELEGRAM_BLIND_RATIO"] = "0.2"
     os.environ["TELEGRAM_CAPTURE_WINDOW_HOURS"] = "24"
-    os.environ["OWN_DATA_ONLY_MODE"] = "true"          # made-up text only; v0.1 allows this (decision 5.18)
 
     from sqlalchemy import create_engine, select
     from app import db

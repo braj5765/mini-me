@@ -290,8 +290,7 @@ def _pending(chat_id: int, deps: BotDeps) -> None:
                             rationale=rec.get("rationale") or "", drafter="share", is_stub=False)
         try:
             prompt_id = deps.client.send_message(
-                chat_id, fmt.draft_message(draft, t["number"], rec.get("incoming_text"),
-                                           test_mode=deps.settings.test_mode),
+                chat_id, fmt.draft_message(draft, t["number"], rec.get("incoming_text")),
                 reply_markup=fmt.keyboard(t["message_id"], shared=True))
             deps.store.set_prompt(t["message_id"], prompt_id)
         except Exception:  # noqa: BLE001

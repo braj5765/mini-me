@@ -14,9 +14,9 @@ Never scored / never classified: outcome unknown, not_replying, waiting (incl. a
 come yet), discarded (an outcome, not an edit), user_authored, not_me, and any row whose draft is a stub.
 Model-reported "items used" are copied into the payload as a hint only; nothing here relies on them.
 
-LLM guard: the call goes through app.llm.get_llm(); the guard is not touched. Text is declared own / made-up
-only when OWN_DATA_ONLY_MODE is on AND the draft itself was made under that mode (`data_mode`); otherwise the
-call is flagged third-party and the guard decides.
+LLM guard: the call goes through app.llm.get_llm(); the guard is not touched. The text is always declared
+third-party (OWN_DATA_ONLY_MODE was removed at M2), so the guard decides: only a no-training-verified provider
+(Groq) receives it.
 """
 import json
 import logging
@@ -236,8 +236,6 @@ class EditClassifier:
     def _ask_model(self, draft: str, sent: str, draft_meta: dict) -> tuple[list[str], dict]:
         d, d_cut = _clip(draft)
         s, s_cut = _clip(sent)
-        # Own / made-up only when the switch is on AND this draft was made under it; anything else is guarded.
-        own = bool(self.settings.own_data_only_mode) and draft_meta.get("data_mode") == "own_or_made_up"
         messages = [
             Message("system", _load("system")),
             Message("user", _load("user").replace("{{draft}}", _neutralise(d)).replace("{{sent}}", _neutralise(s))),
@@ -249,7 +247,7 @@ class EditClassifier:
             try:
                 llm = self._llm_client()
                 raw = llm.complete(messages, max_tokens=self.settings.classifier_max_tokens,
-                                   temperature=TEMPERATURE, contains_third_party_text=not own)
+                                   temperature=TEMPERATURE, contains_third_party_text=True)
             except LLMError as e:
                 msg = str(e)
                 reason = ("provider_not_verified" if "no-training" in msg
@@ -267,7 +265,7 @@ class EditClassifier:
                             Message("user", f"That output was rejected: {bad}. Return only the corrected JSON object.")]
         info.update({"llm_ms": int((time.monotonic() - t0) * 1000), "provider": llm.provider, "model": llm.model,
                      "model_reason": _one_line(data.get("reason")) or None,
-                     "model_classes": classes, "declared": "own_or_made_up" if own else "third_party_guarded"})
+                     "model_classes": classes, "declared": "third_party_guarded"})
         return classes, info
 
 

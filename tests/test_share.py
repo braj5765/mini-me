@@ -183,7 +183,7 @@ def test_plain_text_response_is_just_the_draft_and_the_record_is_right(api):
     assert rec["contact_type"] == "unknown" and rec["device_type"] == "mobile" and rec["mode"] == "shadow"
     assert rec["autonomy_decision"] == "draft_notify" and rec["shown_state"] == "shown"
     assert rec["outcome"] == "waiting" and rec["scorable"] is False
-    assert rec["incoming_text"] is None and rec["draft_text"] == "yes, see you at 5"   # test-mode guard (5.23 pt 3)
+    assert rec["incoming_text"] == "Is the club meet on Friday at 5?" and rec["draft_text"] == "yes, see you at 5"   # masked text kept for the 7-day window
 
     names = [e["event_name"] for e in events(api.engine)]
     assert names == ["message_received", "draft_generated", "autonomy_decision", "draft_shown"]
@@ -366,7 +366,6 @@ def test_an_ask_first_item_has_nothing_to_copy(api):
 
 # ------------------------------------------------------------------------------------------- guard + failure
 def test_real_guard_refuses_unverified_provider_and_nothing_is_sent(api, monkeypatch):
-    monkeypatch.delenv("OWN_DATA_ONLY_MODE", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     get_settings.cache_clear()
 
@@ -384,8 +383,7 @@ def test_real_guard_refuses_unverified_provider_and_nothing_is_sent(api, monkeyp
     assert rows(api.engine, db.telegram_threads) == []                     # nothing waits
 
 
-def test_own_data_mode_declares_the_text_own_and_the_guard_is_unchanged(api, monkeypatch):
-    monkeypatch.setenv("OWN_DATA_ONLY_MODE", "true")
+def test_text_is_declared_third_party_and_masked_before_the_model(api, monkeypatch):
     get_settings.cache_clear()
     seen = {}
 
@@ -399,7 +397,7 @@ def test_own_data_mode_declares_the_text_own_and_the_guard_is_unchanged(api, mon
 
     api.drafter = LLMDrafter(Llm(), SelfModelStore(api.engine), settings=get_settings())
     assert post(api, f"call {PHONE}").status_code == 200
-    assert seen["third_party"] is False and PHONE not in seen["prompt"] and "[phone 1]" in seen["prompt"]
+    assert seen["third_party"] is True and PHONE not in seen["prompt"] and "[phone 1]" in seen["prompt"]
     assert all(not p.no_training_verified for p in llm_base.PROVIDERS.values())
 
 

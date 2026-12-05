@@ -35,7 +35,6 @@ class Settings(BaseSettings):
     # v0.1 only (decision given 7 Nov 2026): the drafter declares the incoming text to be own / made-up, so
     # an unverified provider may be used. Off by default. Does NOT touch the guard in app/llm/base.py.
     # Remove before real third-party messages (D3b / M2).
-    own_data_only_mode: bool = False
     own_names: str = "Braj"        # never masked as 'another person' (comma separated)
     keep_terms: str = ""           # extra capitalised words that are places / orgs / events, never names (comma separated)
 
@@ -74,9 +73,8 @@ class Settings(BaseSettings):
     share_confidence_floor: float | None = None
 
     # Dev 7 (decisions 5.21, 5.23). Build-level placeholders.
-    # Test-mode guard (5.23 pt 3): until D3b / M2 the shared incoming text is masked, used for the draft, then NOT
-    # stored, and every draft says "Test mode". Removed at M2 (set TEST_MODE=false only then).
-    test_mode: bool = True
+    # (The test-mode guard of 5.23 pt 3 and OWN_DATA_ONLY_MODE of 5.18 were removed at M2. A leftover TEST_MODE or
+    #  OWN_DATA_ONLY_MODE in the environment is ignored: this class ignores unknown settings.)
     web_blind_ratio: float = 0.1            # ~1 in 10 on web share (5.21 pt 4) [adjustable after testing]
     checkin_time: str = "20:00"             # daily check-in (5.12 pt 2), local time; the Telegram nudge goes out then
     checkin_timezone: str = "Asia/Kolkata"
