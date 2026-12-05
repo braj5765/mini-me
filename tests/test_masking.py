@@ -1,7 +1,7 @@
 import pytest
 
 from app.config import get_settings
-from app.privacy.masking import mask_text, pseudonymise
+from app.privacy.masking import Masker, mask_text, pseudonymise
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -49,3 +49,21 @@ def test_pseudonym_depends_on_key(monkeypatch):
     monkeypatch.setenv("PSEUDONYM_KEY", "another-key")
     get_settings.cache_clear()
     assert pseudonymise("x@y.com") != a
+
+
+# ----------------------------------------------------------------------------- M2 sign-off check: "with / ring / meet" cues
+@pytest.mark.parametrize("text,hidden", [
+    ("The keys are with Zorawar tomorrow, so ring him on 9123456780.", "Zorawar"),
+    ("Remind Zorawar about the deck", "Zorawar"),
+    ("whatsapp Zubin the link", "Zubin"),
+])
+def test_cue_words_before_a_name_hide_it(text, hidden):
+    assert hidden not in Masker().mask(text).text
+
+
+@pytest.mark.parametrize("text", [
+    "I am with Amazon in Pune", "Meet me with Google Meet on Monday", "Let's meet Friday at the club",
+    "Please give Diwali sweets", "Text Monday plans",
+])
+def test_new_cue_words_do_not_hide_days_places_or_companies(text):
+    assert Masker().mask(text).text == text

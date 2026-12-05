@@ -85,7 +85,8 @@ _TITLE = re.compile(r"[A-Z][a-z]{1,}(?:['’][a-z]+)?|[A-Z][a-z]+-[A-Z][a-z]+")
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’\-]*|\x00\d+\x00|[^\sA-Za-z\x00]+|\s+")
 
 _CUE_BEFORE = frozenset("""hi hii hello hey dear namaste namaskar thanks thankyou regards cc ask tell ping call
- mr mrs ms miss dr prof sir madam maam mam bhaiya bhai didi uncle aunty aunt told inform informed met""".split())
+ mr mrs ms miss dr prof sir madam maam mam bhaiya bhai didi uncle aunty aunt told inform informed met
+ with ring meet contact remind message msg whatsapp text give""".split())
 _CUE_AFTER = frozenset("""said says asked told will wants wanted has had called mentioned replied confirmed texted
  messaged coming joining ji sir madam bhaiya didi can could would should please""".split())
 

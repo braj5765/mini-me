@@ -42,7 +42,7 @@ CORPUS = [
      ["14 Station Road"], ["Friday", "IIM Ranchi", "Rs 800"]),
 ]
 # What the rules do NOT catch today. Asserted so that it is written down, and so a change to the rules shows up here.
-KNOWN_MISSES = [("Zorawar", "The keys are with Zorawar tomorrow.")]      # an uncommon name with no cue and no known name beside it
+KNOWN_MISSES = [("Zorawar", "The parcel is for Zorawar tomorrow.")]      # an uncommon name with no cue and no known name beside it
 
 
 @pytest.mark.parametrize("text,gone,kept", CORPUS)
